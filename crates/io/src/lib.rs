@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 /// What a DXF file holds that CADCraft doesn't model, kept and written back (#528).
+mod dwg_hatch;
 mod dxf_raw;
 
 mod dxf_ext;
@@ -92,7 +93,9 @@ pub fn read(bytes: &[u8], name: impl AsRef<Path>) -> Result<Drawing> {
 pub fn read_limited(bytes: &[u8], name: impl AsRef<Path>, limits: DwgLimits) -> Result<Drawing> {
     let name = name.as_ref();
     if cadcraft_dwg::is_dwg(bytes) {
-        let c = cadcraft_dwg::dwg_to_dxf_read(bytes, limits).map_err(IoError::Format)?;
+        let mut c = cadcraft_dwg::dwg_to_dxf_read(bytes, limits).map_err(IoError::Format)?;
+        // The decoder writes an elliptic hatch edge's angles in radians; DXF keeps degrees (upstream #3332).
+        c.dxf = dwg_hatch::elliptic_edge_degrees(std::mem::take(&mut c.dxf));
         let mut d = dxf_read::read(&c.dxf).map_err(|e| IoError::Format(format!("{e} (in the DXF converted from this DWG)")))?;
         drop(c.dxf);
         // (item 26 blind review: the DXF reader's own notes — a block array read short — are kept beside the bridge's)
