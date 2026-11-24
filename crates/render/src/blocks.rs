@@ -60,6 +60,8 @@ pub(crate) fn insert(b: &mut Builder, ctx: &Ctx, e: &Entity, ins: &cadcraft_doc:
         return;
     }
     if let Some(blk) = ctx.d.block(&ins.block) {
+        // ATTMODE (ATTDISP) for the block's constant attributes, as for its other attributes.
+        let attmode = ctx.d.header.i64("ATTMODE", 1);
         let cols = ins.cols.clamp(1, 10_000);
         let rows = ins.rows.clamp(1, 10_000);
         'copies: for r in 0..rows {
@@ -71,8 +73,15 @@ pub(crate) fn insert(b: &mut Builder, ctx: &Ctx, e: &Entity, ins: &cadcraft_doc:
                 let m = Mat3::translate(off).then_before(ins.transform(blk.base.xy()));
                 let sub = Ctx { block_pstyle: b.named, block_transparency: b.transparency, ..sub_ctx(ctx, e, m) };
                 for be in blk.entities.iter() {
-                    // Constant/visible attribute definitions inside blocks are not drawn; attribs are.
-                    if matches!(be.kind, EntityKind::AttDef(_)) {
+                    // Attribute definitions inside blocks are not drawn (the reference's attributes
+                    // are), except a constant one: its value draws with the block's geometry.
+                    if let EntityKind::AttDef(a) = &be.kind {
+                        if let Some(text) = constant_attribute(be, a, ins, attmode) {
+                            if !b.expand() {
+                                break 'copies;
+                            }
+                            entity(b, &sub, &text);
+                        }
                         continue;
                     }
                     if !b.expand() {
@@ -136,4 +145,20 @@ fn by_block() -> cadcraft_doc::Common {
 /// The attribute definition with tag `tag` (any case).
 fn attdef_tag(e: &Entity, tag: &str) -> bool {
     matches!(&e.kind, EntityKind::AttDef(d) if d.tag.eq_ignore_ascii_case(tag))
+}
+
+/// A constant attribute definition `a` (`be`) of reference `ins`'s block as the text it draws:
+/// its value, with the definition's properties. A constant value isn't copied into the reference's
+/// attributes, so it is drawn from the definition. `None` for a variable definition (its attribute
+/// is drawn instead), one ATTMODE hides (0 hides all, 1 the invisible ones), and one the reference
+/// carries an attribute for (that attribute is drawn, not both). (Upstream #3413.)
+fn constant_attribute(be: &Entity, a: &cadcraft_doc::Attrib, ins: &cadcraft_doc::Insert, attmode: i64) -> Option<Entity> {
+    if !a.constant || attmode == 0 || (a.invisible && attmode != 2) || ins.attribs.iter().any(|r| r.tag.eq_ignore_ascii_case(&a.tag)) {
+        return None;
+    }
+    let kind = match a.multiline_text() {
+        Some(m) => EntityKind::MText(m),
+        None => EntityKind::Text(a.text.clone()),
+    };
+    Some(Entity { handle: be.handle, common: be.common.clone(), kind })
 }
