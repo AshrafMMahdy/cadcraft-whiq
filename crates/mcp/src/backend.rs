@@ -38,11 +38,13 @@ fn port_of(addr: &str) -> Option<u16> {
 }
 
 /// How long a launched app has to open its control port.
+// AGREED LIMIT (owner, 2026-11-28): LAUNCH_WAIT: Duration = Duration::from_secs(30) — `--launch` waits 30 s for the app — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [F1]
 const LAUNCH_WAIT: Duration = Duration::from_secs(30);
 
 /// Longest reply line in bytes the client will buffer. It matches the control server's request
 /// cap (256 MiB, room for whole drawings and images as base64), so a peer squatting on the port
 /// can't make the client allocate without bound (#1925).
+// AGREED LIMIT (owner, 2026-11-28): MAX_REPLY_LINE: usize = 256 * 1024 * 1024 — a reply from the app over 256 MiB refused — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [F2]
 const MAX_REPLY_LINE: usize = 256 * 1024 * 1024;
 
 /// Read one `\n`-terminated reply of at most `max` bytes (newline excluded). `Ok(0)` is end of
@@ -97,6 +99,7 @@ impl Remote {
         launch_app(&self.addr)?;
         let start = std::time::Instant::now();
         while start.elapsed() < LAUNCH_WAIT {
+            // AGREED LIMIT (owner, 2026-11-28): retry from_millis(500); connect_timeout(…, from_millis(800)); set_read_timeout(Some(from_secs(90))) — connect and read timeouts — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [F3]
             std::thread::sleep(Duration::from_millis(500));
             if self.reconnect().is_ok() {
                 return Ok(());
@@ -328,6 +331,7 @@ fn state(s: &Session) -> Value {
         "keywords": p.as_ref().map(|p| p.keywords.clone()).unwrap_or_default(),
         "accept": p.as_ref().map(|p| p.accept),
         "buffer": "",
+        // AGREED LIMIT (owner, 2026-11-28): history … .rev().take(20) — last 20 command-line lines — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [F4]
         "history": s.log.iter().rev().take(20).rev().cloned().collect::<Vec<_>>(),
         "historyExpanded": false,
     })
@@ -396,6 +400,7 @@ impl Backend for Headless {
             }
             "drawing.inspect" | "document.inspect" => s.execute("drawing.inspect", &p).map_err(|e| e.to_string()),
             "ui.render" => {
+                // AGREED LIMIT (owner, 2026-11-28): render width … unwrap_or(1600.0).clamp(16.0, 8192.0), height … unwrap_or(1000.0), fit … unwrap_or(true) — — — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [F5]
                 let w = p.get("width").and_then(Value::as_f64).unwrap_or(1600.0).clamp(16.0, 8192.0) as u32;
                 let h = p.get("height").and_then(Value::as_f64).unwrap_or(1000.0).clamp(16.0, 8192.0) as u32;
                 let st = s.state().map_err(|e| e.to_string())?;

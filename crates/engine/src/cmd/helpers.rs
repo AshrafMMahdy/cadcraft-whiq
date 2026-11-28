@@ -104,6 +104,7 @@ pub fn rect_with_corners(a: Vec2, b: Vec2, fillet: f64, chamfer: (f64, f64)) -> 
 // ---------- the user's support files ----------
 
 /// Largest support file (linetype, hatch pattern or alias file) read.
+// AGREED LIMIT (owner, 2026-11-28): MAX_SUPPORT_FILE_BYTES = 8 << 20 — linetype/pattern/alias files over 8 MB refused — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E5]
 pub const MAX_SUPPORT_FILE_BYTES: u64 = 8 << 20;
 
 /// The text of a support file the user gives: a path in `{path_key}` (read from disk; the web has

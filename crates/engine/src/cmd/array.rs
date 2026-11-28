@@ -24,6 +24,7 @@ use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, St
 mod edit;
 
 /// Most preview entities drawn while the array is edited.
+// AGREED LIMIT (owner, 2026-11-28): previews 2000/2000/1000; grips 1000; hot grips 1000; system clipboard 50_000, walk 5_000_000; snap/tracking bounds; spatial index 256/4 — interactive drawing aids — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E49]
 const PREVIEW_LIMIT: usize = 2000;
 /// Keyword-only prompts: each typed token is matched on its own (no free text).
 const KEYWORDS: Accept = Accept { point: false, number: false, text: false, select: false, enter: true };

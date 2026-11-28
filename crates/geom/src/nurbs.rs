@@ -12,6 +12,7 @@ use crate::spline::{basis, find_span};
 use crate::{EPS, Ellipse, Spline, TAU, Vec2};
 
 /// Highest degree the editing operations work with.
+// AGREED LIMIT (owner, 2026-11-28): NURBS edit degree 25, control 50_000, inserts 64, decomposed 10_000, Gauss depth 10; fillet samples 720/2048, Newton 40, solutions 64 — edit-command geometry bounds — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D66]
 pub const MAX_EDIT_DEGREE: usize = 25;
 /// Most control points a single knot insertion grows a spline to.
 const MAX_EDIT_CONTROL: usize = 50_000;

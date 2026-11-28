@@ -175,6 +175,7 @@ struct Run {
 }
 
 /// Steps per slice before the interface gets a frame.
+// AGREED LIMIT (owner, 2026-11-28): BLOCKING_CAP = 500_000_000 steps; MAX_CELLS = 5_000_000; MAX_STRING = 8 << 20; STRING_BUDGET = 2 << 30; MAX_DEPTH = 2_000; EQUAL_BUDGET = 50_000_000; MAX_STACK = 100_000; MAX_SYNC_DEPTH = 32; TO_JSON_BUDGET = 2_000_000, depth 2… — why: item 26 rule 6, "Necessary limits - agreed" — necessary because runaway scripts); values ARBITRARY |. [E45]
 const SLICE: u64 = 400_000;
 /// Steps a blocking run (a programmatic call) may take before it is stopped.
 const BLOCKING_CAP: u64 = 500_000_000;

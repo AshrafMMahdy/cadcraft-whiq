@@ -101,6 +101,7 @@ enum LeaderOpt {
 }
 
 /// Upper bound for MLEADER Maxpoints.
+// AGREED LIMIT (owner, 2026-11-28): MAX_LEADER_POINTS = 64; .clamp(2, MAX_LEADER_POINTS) — MLEADER max points clamped (JSON) or refused (typed) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E12]
 const MAX_LEADER_POINTS: usize = 64;
 
 pub(super) struct MLeaderM {

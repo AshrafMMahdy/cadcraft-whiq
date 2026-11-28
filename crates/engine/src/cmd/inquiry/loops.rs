@@ -20,6 +20,7 @@ use crate::{Result, Session};
 const CMD: &str = "loops";
 
 /// Endpoint pairs compared before the quadratic chaining gives up (reported as `capped`).
+// AGREED LIMIT (owner, 2026-11-28): DEFAULT_PAIR_LIMIT = 1_000_000; MAX_PAIR_LIMIT = 100_000_000 (.min); DEFAULT_LIMIT = 200; MIN_TOLERANCE = 1e-12 — loop finding: 200 loops by default; `maxPairs` over 100 M silently lowered — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E30]
 const DEFAULT_PAIR_LIMIT: usize = 1_000_000;
 /// The most pairs a caller may ask for: a bounded amount of work however large the drawing.
 const MAX_PAIR_LIMIT: usize = 100_000_000;

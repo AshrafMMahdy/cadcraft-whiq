@@ -17,6 +17,7 @@ use cadcraft_dxf::Tag;
 use cadcraft_geom::Vec3;
 
 /// Most leader roots (landings) read per multileader.
+// AGREED LIMIT (owner, 2026-11-28): multileader roots 256, lines 4096, vertices 100_000, attributes 4096; MLINE styles 10_000; region vertices 1_000_000 (and 300 kept in xdata on write); image clip 100_000; image strings 64 << 20; table JSON 8 << 20; viewport til… — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D10]
 const MAX_ROOTS: usize = 256;
 /// Most leader lines read per multileader, over all its roots.
 const MAX_LINES: usize = 4096;

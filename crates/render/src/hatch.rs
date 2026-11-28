@@ -64,6 +64,7 @@ pub(super) fn draw(b: &mut Builder, ctx: &Ctx, e: &Entity, h: &Hatch, rgb: Ink, 
 
 /// Upper bound on loop count × vertex count for island detection (the nesting test compares
 /// every loop with every other); past it all loops are kept (odd parity).
+// AGREED LIMIT (owner, 2026-11-28): MAX_ISLAND_WORK = 20_000_000 ("past it all loops are kept (odd parity)") — a hatch with loops × vertices over 20 M is filled without island detection (holes may fill) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D27]
 const MAX_ISLAND_WORK: usize = 20_000_000;
 
 /// True when two polygons have the same vertices (ignoring cyclic shift and winding order).
@@ -121,6 +122,7 @@ fn dedup_polygons(loops: &mut Vec<Vec<Vec2>>) {
 }
 
 /// Vertex comparisons `dedup_polygons` may perform before it stops deduplicating.
+// AGREED LIMIT (owner, 2026-11-28): MAX_DEDUP_COMPARISONS = 50_000_000 — duplicate loops past this are not removed — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D28]
 const MAX_DEDUP_COMPARISONS: u64 = 50_000_000;
 
 /// The tessellated boundary loops that take part in the fill under the hatch's island
@@ -157,6 +159,7 @@ fn probe(l: &[Vec2]) -> Option<Vec2> {
 }
 
 /// Colour steps a gradient is drawn with (one display-list primitive each).
+// AGREED LIMIT (owner, 2026-11-28): GRADIENT_LEVELS = 64, GRADIENT_CELLS = 64.0, MAX_GRADIENT_TRIS = 200_000 — gradients drawn in 64 steps, coarser past 200,000 triangles — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D29]
 const GRADIENT_LEVELS: usize = 64;
 /// Gradient triangles are split until no edge is longer than the larger extent over this.
 const GRADIENT_CELLS: f64 = 64.0;
@@ -287,22 +290,27 @@ impl Field {
 }
 
 /// Upper bound on the line families drawn from a pattern definition read from a file.
+// AGREED LIMIT (owner, 2026-11-28): MAX_PATTERN_LINES = 1024 — pattern line families past 1,024 not drawn — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D30]
 const MAX_PATTERN_LINES: usize = 1024;
 /// Upper bound on the runs of one hatch (AutoCAD's HPMAXLINES default), checked as runs are made
 /// (a hostile or mis-scaled pattern can't exhaust memory). A view-limited build makes at most the
 /// runs of a full build, so it never leaves out runs that a full build draws.
+// AGREED LIMIT (owner, 2026-11-28): MAX_RUNS = 1_000_000 ("AutoCAD's HPMAXLINES default"); guard > 100_000 — a hatch stops drawing at 1 M dash runs (the rest of the pattern missing) — why: item 26 rule 6, "Necessary limits - agreed" — necessary because AutoCAD's default), value from the reference program |. [D31]
 const MAX_RUNS: usize = 1_000_000;
 /// Shared budget on dash-processing steps across all of a hatch's families and spans, counted
 /// independently of emitted geometry so gap-only patterns cannot spin without bound (CWE-400).
+// AGREED LIMIT (owner, 2026-11-28): MAX_HATCH_WORK = 50_000_000 — dash work budget per hatch — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D32]
 const MAX_HATCH_WORK: u64 = 50_000_000;
 /// Upper bound on the lines one family sweeps over the whole hatch; past it the family is left
 /// out (a full-detail build of a pattern far too fine for its area).
+// AGREED LIMIT (owner, 2026-11-28): MAX_FAMILY_LINES = 20_000; MAX_VIEW_FAMILY_LINES = 100_000 — a pattern family needing more lines over the hatch (20,000 whole, 100,000 in a view) is LEFT OUT entirely — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D33]
 const MAX_FAMILY_LINES: i64 = 20_000;
 /// The same bound when the sweep is limited to a view: the count then follows the view's size
 /// on screen, and lines closer than a pixel already read as solid, so only very large displays
 /// come near it.
 const MAX_VIEW_FAMILY_LINES: i64 = 100_000;
 /// Line families closer than this on screen (pixels) run together: the hatch reads as solid.
+// AGREED LIMIT (owner, 2026-11-28): SOLID_SPACING_PX = 1.0, SOLID_COVERAGE = 2.0 — a pattern finer than a pixel is drawn solid — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D34]
 pub const SOLID_SPACING_PX: f64 = 1.0;
 /// Average marks per pixel from which a pattern reads as solid (scattered marks leave about
 /// e^-2 ≈ 14% of the pixels empty there).

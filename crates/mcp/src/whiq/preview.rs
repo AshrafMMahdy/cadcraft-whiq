@@ -852,7 +852,7 @@ fn clamped_fields(note: &mut Value, census: &BlockCensus) {
             .collect::<Vec<_>>()
     );
     note["arrays_clamped_note"] = json!(format!(
-        "{} block array{} drawn short: a block array (MINSERT) is drawn with at most 10,000 columns and 10,000 rows and the rest of its copies are not in this picture (arrays_clamped lists them; reading, measuring and extents still see the whole array). No way to draw more of such an array exists today",
+        "{} block array{} drawn short: a block array (MINSERT) is drawn with at most 10,000 columns and 10,000 rows and the rest of its copies are not in this picture (arrays_clamped lists them; a DWG or DXF file's array of more than 10,000 columns or rows is already read with 10,000, and read_drawing's read_notes say so). No way to draw more of such an array exists today",
         census.clamped.len(),
         if census.clamped.len() == 1 { " is" } else { "s are" }
     ));

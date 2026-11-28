@@ -16,6 +16,7 @@ use serde_json::Value;
 use crate::{IoError, PdfOptions, Result, pdf};
 
 /// Largest PNG plot (pixels); larger sheets are drawn at a lower resolution.
+// AGREED LIMIT (owner, 2026-11-28): MAX_PNG_PIXELS: f64 = 40.0e6; .min(16384.0 / w.max(h)); resolution … .unwrap_or(300.0).clamp(50.0, 2400.0) — a plotted PNG (edit's plot to PNG) is drawn at a lower resolution past 40 MP or 16,384 px; dpi default 300 held to 50–… — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D56]
 pub const MAX_PNG_PIXELS: f64 = 40.0e6;
 
 /// Plot `space` with JSON options (the engine's `plot` hook): PDF unless `output` is `png` or

@@ -186,6 +186,7 @@ fn layout_name(cmd: &str, d: &Drawing, name: &str) -> Result<String> {
 }
 
 fn next_layout_name(d: &Drawing) -> String {
+    // AGREED LIMIT (owner, 2026-11-28): new layout names (1..=10_000) then "Layout"; copy names (2..=10_000); name lists .take(10_000); layer merge .take(10_000); xref bind names (0..10_000) — past 10,000 names in a list the rest are ignored; past 10,000 layouts a ne… — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E35]
     (1..=10_000).map(|i| format!("Layout{i}")).find(|n| d.layout(n).is_none()).unwrap_or_else(|| "Layout".into())
 }
 

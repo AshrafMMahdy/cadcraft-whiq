@@ -16,6 +16,7 @@ use super::super::helpers::support_text;
 use super::{Result, Session, bad, bool_or};
 
 /// Most user patterns held at once.
+// AGREED LIMIT (owner, 2026-11-28): MAX_USER_PATTERNS = 4096; MAX_PICKS = 1000 — patterns past 4,096 not loaded; HATCHPICK points past 1,000 refused — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E21]
 pub const MAX_USER_PATTERNS: usize = 4096;
 
 fn store() -> MutexGuard<'static, Vec<UserPattern>> {

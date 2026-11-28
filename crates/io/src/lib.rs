@@ -41,6 +41,7 @@ pub struct SaveOptions {
 
 /// The version a drawing is saved in when none is asked for: the version of the file it was
 /// read from (`$ACADVER`, the nearest one CADCraft writes), and 2018 for a new drawing.
+// AGREED LIMIT (owner, 2026-11-28): save_version: the file's $ACADVER, the nearest version written (R12–R14 → 2000), unwrap_or_default() = 2018; DWG: v.max(Version::R2004) — a save or export without `version` keeps the source version, except R12/R13/R14 files bec… — why: item 26 rule 6, "Necessary limits - agreed" — necessary because CADCraft writes 2000+ only); the 2000→2004 bump is an unagreed default |. [D11]
 pub fn save_version(d: &Drawing) -> Version {
     d.header.get("ACADVER").and_then(cadcraft_doc::HVal::as_str).and_then(Version::for_acadver).unwrap_or_default()
 }

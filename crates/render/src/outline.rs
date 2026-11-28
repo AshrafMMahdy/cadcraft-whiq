@@ -13,6 +13,7 @@ use cadcraft_geom::{Bounds2, Vec2};
 
 /// Triangle vertices beyond which the outline is the bounding box (a hatch or wide polyline
 /// covering the screen does not need its exact boundary to show it is selected).
+// AGREED LIMIT (owner, 2026-11-28): MAX_VERTS = 600_000 (selection outline becomes the bounding box) — — — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D44]
 const MAX_VERTS: usize = 600_000;
 
 /// Closed polylines (first point repeated last) around the region `tris` covers, three vertices

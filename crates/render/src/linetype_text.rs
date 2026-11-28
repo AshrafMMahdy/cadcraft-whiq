@@ -19,6 +19,7 @@ use cadcraft_fonts::{Shaped, TextFont, TextParams};
 use cadcraft_geom::Vec2;
 
 /// Upper bound on the texts drawn along one run (hostile scales; `apply` caps the dashes).
+// AGREED LIMIT (owner, 2026-11-28): MAX_TEXTS = 10_000 — texts in a complex linetype past 10,000 per run not drawn — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D35]
 const MAX_TEXTS: usize = 10_000;
 
 /// One text element of the pattern, shaped once at the origin.

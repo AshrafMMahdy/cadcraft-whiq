@@ -171,6 +171,7 @@ fn text_box(d: &Drawing, t: &cadcraft_doc::Text, gap: f64) -> Option<Vec<Vec2>> 
 
 /// Most texts of one dimension block that get a DIMTFILL background, and most of its SOLIDs
 /// checked for covering one.
+// AGREED LIMIT (owner, 2026-11-28): MAX_FILL_TEXTS = 64, MAX_FILL_SOLIDS = 256 — DIMTFILL backgrounds for at most 64 texts of one dimension — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D25]
 pub(crate) const MAX_FILL_TEXTS: usize = 64;
 
 pub(crate) const MAX_FILL_SOLIDS: usize = 256;

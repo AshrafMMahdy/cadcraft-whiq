@@ -13,6 +13,7 @@ use super::{DimText, add_dim, circle_of, dim, dims_of, pick_at};
 use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Most objects DIMBREAK Auto looks at, and most breaks it adds to one dimension.
+// AGREED LIMIT (owner, 2026-11-28): MAX_BREAK_OBJECTS = 20_000 (take), MAX_AUTO_BREAKS = 1000 — DIMBREAK Auto looks at 20,000 objects, adds 1,000 breaks — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E10]
 const MAX_BREAK_OBJECTS: usize = 20_000;
 const MAX_AUTO_BREAKS: usize = 1000;
 

@@ -13,6 +13,7 @@ use cadcraft_render::{DisplayList, PlotText};
 use craft_pdf::write::backend::text::Font;
 
 /// Most embedded fonts in one file.
+// AGREED LIMIT (owner, 2026-11-28): MAX_FONTS: usize = 64; MAX_FONT_BYTES: usize = 256 << 20 — fonts past 64 (or 256 MiB of font files) are not embedded; their text is drawn another way (outlines) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D55]
 const MAX_FONTS: usize = 64;
 /// Most font file data embedded from in one file (bytes of the font files the subsets are
 /// taken from).

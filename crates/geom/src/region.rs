@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use crate::{Bounds2, Line, Vec2, line_line, point_in_polygon, shoelace};
 
 /// Upper bound on input segments (keeps the quadratic split bounded on hostile input).
+// AGREED LIMIT (owner, 2026-11-28): MAX_SEGMENTS = 60_000, MAX_ISLANDS = 4096, MAX_GAP_ENDS = 50_000, MAX_GAP_PAIRS = 5_000_000, MAX_PAIR_VISITS = 60_000_000 — boundary/island detection (hatch, boundary) stops at these — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D65]
 pub const MAX_SEGMENTS: usize = 60_000;
 
 /// Upper bound on islands reported for one boundary (hostile input with many tiny shapes).

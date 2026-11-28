@@ -61,6 +61,7 @@ pub struct Limits {
     pub max_dxf_bytes: usize,
 }
 
+// AGREED LIMIT (owner, 2026-11-28): Limits::DEFAULT … max_dwg_bytes: 512 << 20, max_dxf_bytes: 1 << 30 — the engine path lifts the 512 MB DWG cap (B12) but keeps 1 GiB as the floor of the DXF rendition — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D1]
 impl Limits {
     /// 512 MB of DWG, 1 GB of DXF (more than the DXF reader's group-code limit fills).
     pub const DEFAULT: Limits = Limits { max_dwg_bytes: 512 << 20, max_dxf_bytes: 1 << 30 };
@@ -264,6 +265,7 @@ mod native {
     /// cells already carry merges are left alone. Each range's first cell gets the span; the
     /// cells it covers are marked merged with no span of their own, as CADCraft's DXF writer does.
     fn table_merges(doc: &mut acadrust::CadDocument) {
+        // AGREED LIMIT (owner, 2026-11-28): MAX_MERGE_CELLS: usize = 1 << 24 — table merges past 16.7 M cells visited are left unmerged — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D16]
         table_merges_within(doc, MAX_MERGE_CELLS);
     }
 
@@ -603,6 +605,7 @@ mod native {
             doc.header.current_layer_handle = layer.handle;
         }
     }
+// AGREED LIMIT (owner, 2026-11-28): if dxf.len() > Limits::DEFAULT.max_dxf_bytes — saving or exporting a drawing whose DXF rendition is over 1 GiB as DWG fails, whatever `--max-memory-mb` allows — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D2]
 
     fn convert(dxf: &[u8], version: Option<acadrust::DxfVersion>) -> Result<Vec<u8>, String> {
         // Reject a pathologically large DXF before handing it to the third-party decoder, which

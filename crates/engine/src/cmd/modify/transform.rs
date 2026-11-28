@@ -68,6 +68,7 @@ pub(super) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
     let d = delta_of("copy", p)?;
     let n = match p.get("count") {
         None => 1,
+        // AGREED LIMIT (owner, 2026-11-28): (1..=10_000).contains(n) copy count — COPY `count` over 10,000 refused — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E22]
         Some(v) => v.as_u64().filter(|n| (1..=10_000).contains(n)).ok_or_else(|| bad("copy", "`count` must be an integer from 1 to 10000"))?,
     };
     let mut out = Vec::new();

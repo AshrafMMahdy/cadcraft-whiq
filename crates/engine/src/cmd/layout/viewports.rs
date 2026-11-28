@@ -17,6 +17,7 @@ use super::{fit_view, layout_viewports, mview, printable, split, target_layout};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Most vertices a typed or JSON polygonal boundary may have.
+// AGREED LIMIT (owner, 2026-11-28): MAX_VERTICES = 10_000; MAX_RESTORED = 64 (take) — polygonal viewports refused past 10,000 points; MVIEW Restore makes 64 — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E34]
 const MAX_VERTICES: usize = 10_000;
 /// Most viewports MVIEW Restore creates (a configuration read from a file may hold more tiles).
 const MAX_RESTORED: usize = 64;

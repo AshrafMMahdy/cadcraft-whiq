@@ -504,14 +504,14 @@ fn preview_and_export() {
     let p = m.call("render_preview", json!({"only_layers": "A-DIMS"}));
     let svg = p["tiles"][0]["svg"].as_str().unwrap();
     assert!(svg.contains("data-layer=\"A-DIMS\"") && !svg.contains("data-layer=\"A-ANNO\""));
-    // Tiles: 3 x 2, each holding only what it shows; answered while they fit, then continue_from.
-    let p = m.call("render_preview", json!({"tiles": {"cols": 3, "rows": 2}, "max_bytes": 4096}));
+    // Tiles: 3 x 2, each holding only what it shows; answered while they fit the answer rule, then continue_from.
+    let p = m.call("render_preview", json!({"tiles": {"cols": 3, "rows": 2}}));
     assert_eq!(p["total_tiles"], 6);
     assert!(p["returned"].as_u64().unwrap() >= 1);
     let mut got = p["returned"].as_u64().unwrap();
     let mut next = p["continue_from"].as_u64();
     while let Some(n) = next {
-        let q = m.call("render_preview", json!({"tiles": {"cols": 3, "rows": 2}, "max_bytes": 4096, "continue_from": n}));
+        let q = m.call("render_preview", json!({"tiles": {"cols": 3, "rows": 2}, "continue_from": n}));
         got += q["returned"].as_u64().unwrap();
         next = q["continue_from"].as_u64();
     }
@@ -924,3 +924,66 @@ fn roundtrip_check_memory_stays_in_proportion_to_the_file() {
 /// (about 34 times the file in all, 2026-10-31); whiq-v0.1.1 added 68 times the file.
 #[cfg(target_os = "linux")]
 const RT_MEMORY_PER_FILE_BYTE: u64 = 48;
+
+/// WHIQ item 26: one answer size (the platform's 131,072 characters), wrong input refused in words, and a changing tool never
+/// offered `continue_from`.
+#[test]
+fn item26_the_answer_rule_and_wrong_input_refused() {
+    let mut m = Mcp::start("item26", &[]);
+    build_sheet(&mut m);
+    // 3,000 texts of 200 characters: read page by page, each answer within the rule, every text once.
+    let ops: Vec<Value> = (0..3000).map(|i| json!({"op": "add", "type": "text", "at": [i * 10, 20_000], "text": format!("T{i:04} {}", "x".repeat(194)), "height": 2})).collect();
+    let r = m.call("edit", json!({"ops": ops}));
+    assert!(r.to_string().encode_utf16().count() <= 131_072, "the edit's answer is within the rule");
+    let mut seen = std::collections::BTreeSet::new();
+    let mut from = 0u64;
+    loop {
+        let raw = m.call_raw("read_drawing", json!({"section": "text", "limit": 5000, "continue_from": from}));
+        let sc = &raw["structuredContent"];
+        assert!(sc.to_string().encode_utf16().count() <= 131_072, "a page is within the rule");
+        for t in sc["texts"].as_array().unwrap() {
+            if let Some(k) = t["text"].as_str().filter(|x| x.len() > 5 && x.starts_with('T') && x[1..5].chars().all(|c| c.is_ascii_digit())).map(|x| &x[1..5]) {
+                assert!(seen.insert(k.to_string()), "text {k} came twice");
+            }
+        }
+        match sc["continue_from"].as_u64() {
+            Some(n) => {
+                assert!(n > from, "continue_from moves on");
+                from = n;
+            }
+            None => break,
+        }
+    }
+    assert_eq!(seen.len(), 3000, "every text read once");
+    // A Markdown page and an error that echoes a huge argument are within the rule too.
+    let raw = m.call_raw("read_drawing", json!({"section": "text", "limit": 5000, "format": "markdown"}));
+    assert!(raw["structuredContent"].to_string().encode_utf16().count() <= 131_072, "a markdown page is within the rule");
+    assert!(raw["structuredContent"]["markdown"].as_str().is_some_and(|m| m.contains("T0000")), "the markdown is of the page kept");
+    let raw = m.call_raw("read_drawing", json!({"section": "text", "layer": "Q".repeat(200_000), "space": "Z".repeat(200_000)}));
+    assert!(raw.to_string().encode_utf16().count() <= 2 * 131_072 + 4096, "an error is within the rule: {}", raw.to_string().len());
+    // Wrong input: a number as text, an enum value that is not one, a limit of 0, max_bytes (no argument any more) — refused in words.
+    let refused = |m: &mut Mcp, args: Value, words: &str| {
+        let raw = m.call_raw("read_drawing", args);
+        assert_eq!(raw["isError"], true, "{raw}");
+        assert!(raw.to_string().contains(words), "{words}: {raw}");
+    };
+    refused(&mut m, json!({"section": "text", "limit": "5"}), "send it without quotes");
+    refused(&mut m, json!({"section": "pages"}), "must be one of");
+    refused(&mut m, json!({"section": "text", "limit": 0}), "must be 1 or more");
+    refused(&mut m, json!({"section": "text", "continue_from": -1}), "must be 0 or more");
+    // A tool that changes the drawing takes no continue_from (it would repeat its changes): the schema does not list it.
+    let tools = m.rpc("tools/list", json!({}));
+    for t in tools.pointer("/result/tools").or(tools.get("tools")).and_then(Value::as_array).expect("tools/list") {
+        let reads = t["annotations"]["readOnlyHint"] == true;
+        let has = t["inputSchema"]["properties"].get("continue_from").is_some();
+        assert!(!has || reads || ["job_status", "list_jobs", "server_status"].contains(&t["name"].as_str().unwrap()), "{} takes continue_from", t["name"]);
+        assert!(t["inputSchema"]["properties"].get("max_bytes").is_none(), "{} takes max_bytes", t["name"]);
+    }
+    // `type: dimension` names no one kind; binary DWG is refused; an unknown roundtrip version is refused.
+    let raw = m.call_raw("edit", json!({"ops": [{"op": "add", "type": "dimension", "points": [[0, 0], [10, 0]]}]}));
+    assert!(raw.to_string().contains("names no one kind of dimension"), "{raw}");
+    let raw = m.call_raw("export", json!({"path": "b.dwg", "binary": true}));
+    assert!(raw.to_string().contains("`binary` is for DXF only"), "{raw}");
+    let raw = m.call_raw("roundtrip_check", json!({"version": "2019"}));
+    assert!(raw.to_string().contains("unknown version `2019`"), "{raw}");
+}

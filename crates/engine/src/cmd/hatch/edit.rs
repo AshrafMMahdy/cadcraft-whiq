@@ -14,6 +14,7 @@ use crate::cmd::{bad, bool_or, point_param, points_param, size_param, str_param,
 use crate::{Accept, Input, Interactive, Picker, Prompt, Result, Session, Step};
 
 /// Upper bound on hatches edited by one call.
+// AGREED LIMIT (owner, 2026-11-28): MAX_EDITED = 10_000 (take); MAX_LOOPS = 2000 — HATCHEDIT edits only the first 10,000 hatches named (silent); separating a hatch of over 2,000 loops refused — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E20]
 const MAX_EDITED: usize = 10_000;
 /// Upper bound on loops looked up when linking hatches to boundary objects in one call (each
 /// lookup scans the hatch's space), and on the loops of a hatch split into separate hatches.

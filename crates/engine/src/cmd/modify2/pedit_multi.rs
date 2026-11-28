@@ -12,6 +12,7 @@ use super::{as_lwpoly, other, set_kind};
 use crate::{Accept, Input, Prompt, Result, Session, Step};
 
 /// Most option steps Undo can take back.
+// AGREED LIMIT (owner, 2026-11-28): MAX_UNDO = 64 — PEDIT Multiple undo steps — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E25]
 const MAX_UNDO: usize = 64;
 
 /// The options of the Multiple menu.

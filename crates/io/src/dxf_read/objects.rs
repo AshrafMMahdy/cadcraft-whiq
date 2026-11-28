@@ -28,6 +28,7 @@ pub(super) struct Objects {
     wipeout_frame: Option<i64>,
 }
 
+// AGREED LIMIT (owner, 2026-11-28): MAX_OBJECTS = 1_000_000 (named objects, XRECORDs, table styles, raw objects, classes); MAX_XDATA_GROUPS = 16_384 per record; MAX_DEPTH = 64 ownership chain; MAX_DATA_STORE_GROUPS = 1 << 26 — objects past a million, xdata past 1… — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D8]
 pub(super) const MAX_OBJECTS: usize = 1_000_000;
 
 impl Objects {

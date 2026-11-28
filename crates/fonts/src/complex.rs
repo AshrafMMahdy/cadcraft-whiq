@@ -15,6 +15,7 @@ use crate::ttf::{self, Face};
 use crate::{Shaped, bidi, stroke};
 
 /// Longest line (characters) laid out this way; longer lines keep one glyph per character.
+// AGREED LIMIT (owner, 2026-11-28): MAX_CHARS = 10_000 ("longer lines keep one glyph per character") — an Arabic (shaped) line over 10,000 characters is drawn unshaped — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D61]
 const MAX_CHARS: usize = 10_000;
 
 /// What draws a piece of a run.

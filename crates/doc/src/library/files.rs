@@ -11,6 +11,7 @@ use super::PatternLine;
 use crate::{DashElement, Linetype};
 
 /// Longest line read; longer lines are skipped with a warning.
+// AGREED LIMIT (owner, 2026-11-28): linetype/pattern files: line 4096, definitions 4096, elements 256, families 1024, dashes 256, value 1.0e6, names 255, warnings 100 — support files read by edit commands — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D69]
 pub const MAX_LINE_CHARS: usize = 4096;
 /// Most definitions (linetypes or patterns) read from one file.
 pub const MAX_DEFINITIONS: usize = 4096;

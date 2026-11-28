@@ -22,6 +22,7 @@ use crate::{Result, Session};
 const TEMPLATE_TYPES: [&str; 3] = ["dwt", "dwg", "dxf"];
 
 /// The most PURGE All passes run on a template; they stop at the first pass that purges nothing.
+// AGREED LIMIT (owner, 2026-11-28): MAX_PURGE_PASSES = 64 — template purge passes — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E36]
 const MAX_PURGE_PASSES: usize = 64;
 
 /// The file a SAveas typed at the command line suggests: `<layout>.dwt` beside the drawing.

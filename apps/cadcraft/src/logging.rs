@@ -31,6 +31,7 @@ pub const LOG_FILE: &str = "cadcraft.log";
 /// The log directory inside the settings directory.
 pub const LOG_DIR: &str = "logs";
 /// How many previous logs are kept (`cadcraft.1.log` … `cadcraft.<KEEP>.log`).
+// AGREED LIMIT (owner, 2026-11-28): KEEP = 2; MAX_FILE_BYTES = 16 * 1024 * 1024; MAX_PENDING = 512 — DESKTOP | — why: item 26 rule 8, "the clone's desktop - agreed" (the desktop app) — arbitrary by agreement. [G4]
 pub const KEEP: usize = 2;
 /// The log file stops growing past this size (a runaway warning can't fill the disk).
 pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;

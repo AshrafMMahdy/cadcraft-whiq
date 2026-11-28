@@ -15,6 +15,7 @@ use super::SelfCheck;
 use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Merges done while expanding nested references; a hostile file stops here (and says so).
+// AGREED LIMIT (owner, 2026-11-28): MAX_WORK = 5_000_000; MAX_HANDLES = 100_000 — COUNT stops nested expansion / lists 100,000 handles — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E29]
 const MAX_WORK: u64 = 5_000_000;
 /// Top-level objects reported (and highlighted) per count.
 const MAX_HANDLES: usize = 100_000;

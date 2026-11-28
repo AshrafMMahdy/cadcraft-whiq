@@ -17,6 +17,7 @@ use super::{CommandSpec, bad, point_req, size_param, str_param};
 use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Caps for hostile parameters.
+// AGREED LIMIT (owner, 2026-11-28): MAX_ROWS = 2000, MAX_COLS = 200; cols.clamp(1, MAX_COLS); rows.clamp(…, MAX_ROWS); take(MAX_ROWS), take(MAX_COLS) — TABLE: rows/columns asked past these are silently cut (one path refuses at 132) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E14]
 const MAX_ROWS: usize = 2000;
 const MAX_COLS: usize = 200;
 

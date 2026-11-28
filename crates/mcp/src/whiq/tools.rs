@@ -140,6 +140,8 @@ fn dwg_version(bytes: &[u8]) -> Option<String> {
 
 /// The DWG bridge's limits for a file: no cap on the file itself, the DXF rendition bounded by a
 /// share of the memory budget (at least the fixed default, and 16× the file).
+// AGREED LIMIT (owner, 2026-11-28): the DXF rendition of a DWG may be the largest of 1 GiB, 16 × the file and half the memory budget, refused
+// in words past it — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged DWG can claim any size.
 fn limits_for(len: usize, budget: Option<u64>) -> cadcraft_io::DwgLimits {
     let floor = cadcraft_io::DwgLimits::DEFAULT.max_dxf_bytes;
     let by_budget = budget.map_or(0, |b| usize::try_from(b / 2).unwrap_or(usize::MAX));
@@ -2408,16 +2410,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Refused tile entries count against the answer's size like any other (the first is always
-    /// given; the next is left for `continue_from`).
+    /// Refused tile entries are answered like any other tile, within the answer rule (WHIQ item 26: one answer size; a call's
+    /// max_bytes is no argument any more), and continue_from reads on from a tile.
     #[test]
-    fn refused_tile_entries_count_against_the_answer_size() {
+    fn refused_tile_entries_are_answered_within_the_answer_rule() {
         let (mut e, c, dir) = forest();
         let _limit = preview::lower_limit(300);
-        let r = e.call("render_preview", &json!({"tiles": {"cols": 1, "rows": 3}, "max_bytes": 1}), &c).unwrap().value;
-        assert_eq!(r["returned"], json!(1), "{r}");
+        let r = e.call("render_preview", &json!({"tiles": {"cols": 1, "rows": 3}}), &c).unwrap().value;
+        assert_eq!(r["returned"], json!(3), "{r}");
         assert_eq!(r["tiles"][0]["picture_made"], json!(false));
-        assert_eq!(r["continue_from"], json!(1));
+        assert!(r.get("continue_from").is_none());
         let r = e.call("render_preview", &json!({"tiles": {"cols": 1, "rows": 3}, "continue_from": 1}), &c).unwrap().value;
         assert_eq!(r["returned"], json!(2));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2503,10 +2505,9 @@ mod tests {
         assert!(e.next_step.contains("already drawn as boxes in this call: Tree, Chair"), "{}", e.next_step);
         let e = preview::refusal(300, 6_000_000, preview::Through::Model, &census, &boxed, 4_000);
         assert!(e.next_step.contains("already drawn as boxes in this call: 30 blocks") && !e.next_step.contains("Already00"), "{}", e.next_step);
-        // The per-call `max_bytes` is the budget of the picture tools' refusal.
+        // The answer rule is the budget of the picture tools' refusal (a call's max_bytes is no argument any more).
         let c = ctx(None, true);
         let d = tree_drawing(&[]);
-        assert_eq!(preview::prepare(&d, &json!({"max_bytes": 3_000}), &c).unwrap().budget, 3_000);
         assert_eq!(preview::prepare(&d, &json!({}), &c).unwrap().budget, super::super::answer_cap::MAX_ANSWER_CHARS - 4096);
     }
 

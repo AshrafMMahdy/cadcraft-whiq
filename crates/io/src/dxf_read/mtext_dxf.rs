@@ -7,6 +7,7 @@ use cadcraft_doc::{MText, MTextColumnType, MTextColumns};
 use cadcraft_dxf::Tag;
 
 /// Upper bound on column heights read from a file.
+// AGREED LIMIT (owner, 2026-11-28): MAX_COLUMNS = 1_000 — MTEXT column heights past 1,000 dropped — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D7]
 const MAX_COLUMNS: usize = 1_000;
 
 /// Decode the contents' `^I` (tab), `^J` (line feed) and `^ ` (caret). Other carets stay as

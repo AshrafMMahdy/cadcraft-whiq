@@ -21,6 +21,7 @@ use super::super::{CommandSpec, bad, find_command, str_param};
 use crate::{Accept, DocState, EngineError, Input, Interactive, ModelTile, ModelTiles, Prompt, Result, Session, Step, View};
 
 /// Most tiles on screen at once.
+// AGREED LIMIT (owner, 2026-11-28): MAX_TILES = 64; MIN_SIDE = 1.0 / 64.0; MAX_NAMES = 1000 (take) — viewport tiles refused past 64; view names past 1,000 ignored — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E40]
 const MAX_TILES: usize = 64;
 /// The smallest tile side, as a fraction of the drawing area.
 const MIN_SIDE: f64 = 1.0 / 64.0;

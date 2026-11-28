@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use cadcraft_ui_egui::UiState;
 use serde_json::{Value, json};
 
+// AGREED LIMIT (owner, 2026-11-28): MAX_BYTES = 64 * 1024; MIN_WRITE_INTERVAL = 500 ms — DESKTOP | — why: item 26 rule 8, "the clone's desktop - agreed" (the desktop app) — arbitrary by agreement. [G5]
 const MAX_BYTES: u64 = 64 * 1024;
 /// Dragging a floating window changes its rect every frame; writes (each with an fsync) are
 /// spaced at least this far apart, and the newest state is written when the interval ends.

@@ -26,6 +26,7 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 /// Most entities this command looks at (a hostile drawing can be huge).
+// AGREED LIMIT (owner, 2026-11-28): MAX_SCAN = 2_000_000 (take) — QSELECT / SELECTSIMILAR look at the first 2 M objects of a space — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E27]
 const MAX_SCAN: usize = 2_000_000;
 
 /// The comparison operators QSELECT supports.

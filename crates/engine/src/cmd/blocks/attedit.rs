@@ -13,6 +13,7 @@ use crate::cmd::{CommandSpec, bad, str_param, targets};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Longest attribute value a string replacement may produce (bytes).
+// AGREED LIMIT (owner, 2026-11-28): MAX_VALUE = 65_536 bytes — a find/replace that would make an attribute longer than 64 KiB is not applied — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E37]
 const MAX_VALUE: usize = 65_536;
 
 pub(super) fn attedit_spec() -> CommandSpec {

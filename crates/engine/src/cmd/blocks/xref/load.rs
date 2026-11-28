@@ -18,6 +18,7 @@ use cadcraft_doc::{Attrib, Drawing, Entity, EntityKind, EntityStore, MAX_BLOCK_D
 use crate::doc_path::{self, Refused};
 
 /// Most objects the xrefs of one drawing load in one go (nested xrefs included).
+// AGREED LIMIT (owner, 2026-11-28): MAX_XREF_OBJECTS = 4_000_000; MAX_XREF_FILES = 1000; MAX_XREF_BYTES = 512 << 20; MAX_XREF_TOTAL_BYTES = 1 << 30 — xref loading refused past these — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E6]
 pub(crate) const MAX_XREF_OBJECTS: usize = 4_000_000;
 /// Most referenced files read in one go (nested xrefs included).
 const MAX_XREF_FILES: usize = 1000;

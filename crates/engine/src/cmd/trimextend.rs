@@ -14,6 +14,7 @@ use super::{bad, point_param, points_param};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Most fence points the JSON form takes.
+// AGREED LIMIT (owner, 2026-11-28): 10,000 points at most in a fence, refused in words past it — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because the trim is worked against every point. [E26]
 const MAX_FENCE: usize = 10_000;
 
 /// TRIMEXTENDMODE: 1 (default) Quick, 0 Standard.
@@ -186,7 +187,8 @@ fn run(s: &mut Session, p: &Value, extending: bool) -> Result<Value> {
     if p.get("fence").is_some_and(|v| !v.is_null()) {
         let pts = points_param(p, "fence")
             .filter(|v| (2..=MAX_FENCE).contains(&v.len()))
-            .ok_or_else(|| bad(cmd, "`fence` needs two or more points [[x,y], ...]"))?;
+            // (item 26, fault I6: a fence of too many points was told it needs two or more)
+            .ok_or_else(|| bad(cmd, "`fence` needs from two to 10,000 points [[x,y], ...]"))?;
         let n = fence(s, &pts, extending, edges, quick)?;
         return Ok(json!({ key: n }));
     }

@@ -22,6 +22,7 @@ pub struct AnnoScale {
 }
 
 /// The most scales a drawing's list or one object holds (hostile files and parameters).
+// AGREED LIMIT (owner, 2026-11-28): scales 1000; dynamic-block nodes 10_000, values 10_000, grips 200; GD&T frame chars 4096, rows 8, cells 12; MLINE elements 16, vertices 100_000, cuts 1_000; region loops 10_000; helix turns 500.0; cell styles 64; table parts 10… — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D68]
 pub const MAX_SCALES: usize = 1000;
 
 impl AnnoScale {

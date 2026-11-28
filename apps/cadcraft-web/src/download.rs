@@ -7,6 +7,7 @@ use wasm_bindgen::JsCast as _;
 use web_sys::js_sys;
 
 /// How long the object URL stays valid after the click; browsers read it asynchronously.
+// AGREED LIMIT (owner, 2026-11-28): REVOKE_AFTER_MS = 60_000; name 255 — DESKTOP (web app) | — why: item 26 rule 8, "the clone's desktop - agreed" (the desktop app) — arbitrary by agreement. [G8]
 const REVOKE_AFTER_MS: i32 = 60_000;
 
 /// Start a browser download of `bytes` as a file called `name` with MIME type `mime`.

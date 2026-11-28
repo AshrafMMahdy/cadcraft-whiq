@@ -5,6 +5,7 @@ use cadcraft_geom::Vec2;
 use serde_json::{Map, Value, json};
 
 /// Longest expression accepted.
+// AGREED LIMIT (owner, 2026-11-28): expression 10_000, depth 200, arguments 8 — CAL — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E39]
 const MAX_LEN: usize = 10_000;
 /// Deepest nesting of parentheses, brackets and function calls.
 const MAX_DEPTH: usize = 200;

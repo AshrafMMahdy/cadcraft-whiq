@@ -94,6 +94,7 @@ impl FitOptions {
 
 /// Fit points above this count are always interpolated: the approximation search solves dense
 /// systems the size of the point count several times.
+// AGREED LIMIT (owner, 2026-11-28): MAX_APPROX_POINTS = 300, MAX_INTERP_POINTS = 4_096 ("more points use them as control points instead"), MAX_KINK_POINTS = 20_000 — a fit-point spline of more than 4,096 points is built with its fit points as control points (a di… — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D64]
 const MAX_APPROX_POINTS: usize = 300;
 
 /// Fit points above this count are not interpolated: interpolation solves a dense system the size

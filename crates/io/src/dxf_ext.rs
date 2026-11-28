@@ -36,6 +36,7 @@ pub(crate) const HANDSEED_KEY: &str = "CADCRAFT_HANDSEED";
 /// Named-object-dictionary key of the XRECORD holding the current multileader style.
 pub(crate) const MLEADER_STYLE_KEY: &str = "CADCRAFT_MLEADERSTYLE";
 /// Most plot style tables and plot style names read from a file.
+// AGREED LIMIT (owner, 2026-11-28): plot style tables 1000, names 100_000, xdata items 4096, payload 64 << 20, constraints 1_000_000, layer states 100_000, annotative objects 1_000_000 — CADCraft's own extension data past these is not read — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D9]
 pub(crate) const MAX_PLOT_STYLE_TABLES: usize = 1000;
 pub(crate) const MAX_PLOT_STYLE_NAMES: usize = 100_000;
 

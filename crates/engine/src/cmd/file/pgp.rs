@@ -17,6 +17,7 @@ use super::super::helpers::support_text;
 use super::{CommandSpec, Result, Session, bad, bool_or, find_command};
 
 /// Most user aliases held.
+// AGREED LIMIT (owner, 2026-11-28): aliases 10_000, alias chars 64, line chars 4096, warnings 100 — alias file — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E33]
 pub const MAX_ALIASES: usize = 10_000;
 /// Longest alias name.
 const MAX_ALIAS_CHARS: usize = 64;

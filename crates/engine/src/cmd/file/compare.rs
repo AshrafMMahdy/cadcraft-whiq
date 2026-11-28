@@ -20,6 +20,7 @@ use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 mod export;
 
 /// Objects compared per drawing; more are left out (and the result says so).
+// AGREED LIMIT (owner, 2026-11-28): MAX_OBJECTS = 200_000 ("the result says so"); MAX_LISTED = 1000; MAX_BLOCK_WORK = 1_000_000; GRID = 32; export MAX_BLOCKS = 10_000, MAX_COPIED = 1_000_000 — drawing compare — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E32]
 pub const MAX_OBJECTS: usize = 200_000;
 /// Objects listed per kind of difference in the JSON result.
 const MAX_LISTED: usize = 1000;

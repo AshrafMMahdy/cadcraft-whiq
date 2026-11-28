@@ -218,39 +218,59 @@ fn tool_value(r: Result<Reply, ToolError>) -> Value {
 /// pages by size and a page that still does not fit is cut by structure, the whole answer in the write root; any other tool's
 /// answer lists 25 of a long list (the total and the file) and is cut the same way. A markdown answer is written from what is kept.
 fn answer(r: Result<Reply, ToolError>, rule: Option<(&str, bool, usize, Option<&Path>)>) -> Value {
+    let cap = super::answer_cap::cap;
+    let max = super::answer_cap::MAX_ANSWER_CHARS;
+    let (tool, dir) = rule.map_or(("answer", None), |(t, _, _, d)| (t, d));
     match r {
         Ok(reply) => {
             let mut sc = reply.value;
+            // (a page with its Markdown beside it is sized for both: the Markdown is written from the page kept)
+            let page = if reply.markdown.is_some() { max / 2 } else { max };
             if let Some((tool, reads, from, dir)) = rule.filter(|_| reply.trim) {
-                let max = super::answer_cap::MAX_ANSWER_CHARS;
                 sc = if reads {
-                    let paged = if from > 0 && sc.get("continue_from").is_none() && sc.get("offset").is_none() {
-                        contract::trim_from(sc, from, max)
+                    if from > 0 && sc.get("continue_from").is_none() && sc.get("offset").is_none() {
+                        contract::trim_from(sc, from, page)
                     } else {
-                        contract::trim_result(sc, max)
-                    };
-                    super::answer_cap::cap(paged, tool, dir, "")
+                        contract::trim_result(sc, page)
+                    }
                 } else {
-                    super::answer_cap::cap(super::answer_cap::listed(sc, tool, dir), tool, dir, "")
+                    super::answer_cap::listed(sc, tool, dir)
                 };
             }
-            let markdown = reply.markdown.as_deref().map(|section| super::read::markdown(section, &sc));
-            if let (Some(m), Some(o)) = (&markdown, sc.as_object_mut()) {
+            if let (Some(section), Some(o)) = (reply.markdown.as_deref(), sc.clone().as_object()) {
                 // The supervisor hands callers the structured result only: the markdown rides in it too.
-                o.insert("markdown".into(), json!(m));
+                let md = super::read::markdown(section, &Value::Object(o.clone()));
+                if let Some(o) = sc.as_object_mut() {
+                    o.insert("markdown".into(), json!(md));
+                }
             }
-            let text = markdown.or(reply.text).unwrap_or_else(|| serde_json::to_string(&sc).unwrap_or_default());
+            // Every answer is held to the rule, whatever made it (a picture's own tiles, a control tool's lists too): over it, cut by
+            // structure and saved whole (WHIQ item 26, rule 2; pictures travel as their own blocks, outside it).
+            let sc = cap(sc, tool, dir, "");
+            let text = match (&reply.markdown, sc.get("markdown").and_then(Value::as_str)) {
+                (Some(_), Some(m)) => m.to_string(),
+                _ => reply.text.unwrap_or_else(|| serde_json::to_string(&sc).unwrap_or_default()),
+            };
             let mut content = vec![json!({"type": "text", "text": text})];
             content.extend(reply.extra);
             let sc = if sc.is_object() { sc } else { json!({"result": sc}) };
             json!({"content": content, "structuredContent": sc, "isError": false})
         }
-        Err(e) => failure(&e),
+        Err(e) => {
+            // (an error is held to the rule too: a message can echo what the caller sent)
+            let sc = cap(json!({"error": e.to_value()}), tool, dir, "");
+            let text = if super::answer_cap::answer_chars(&sc) < max && !sc.to_string().contains("result_truncated") {
+                e.text()
+            } else {
+                serde_json::to_string(&sc).unwrap_or_default()
+            };
+            json!({"content": [{"type": "text", "text": text}], "structuredContent": sc, "isError": true})
+        }
     }
 }
 
 fn failure(e: &ToolError) -> Value {
-    json!({"content": [{"type": "text", "text": e.text()}], "structuredContent": {"error": e.to_value()}, "isError": true})
+    answer(Err(e.clone()), None)
 }
 
 /// The memory the process uses, from the OS.
@@ -293,11 +313,19 @@ impl Shared {
             return;
         }
         let paths: Vec<String> = news.iter().filter_map(|e| e["path"].as_str().map(str::to_string)).collect();
+        // (item 26, rule 3: 25 of them with the total; server_status lists every one)
+        let total = news.len();
         if let Some(sc) = reply.pointer_mut("/result/structuredContent").and_then(Value::as_object_mut) {
-            sc.insert("recovered_files".into(), Value::Array(news));
+            sc.insert("recovered_files".into(), Value::Array(news.into_iter().take(super::answer_cap::LISTED).collect()));
+            if total > super::answer_cap::LISTED {
+                sc.insert("recovered_files_total".into(), json!(total));
+                sc.insert("recovered_files_note".into(), json!(format!("the first {} of {total}; server_status lists every recovered file", super::answer_cap::LISTED)));
+            }
         }
         if let Some(c) = reply.pointer_mut("/result/content").and_then(Value::as_array_mut) {
-            c.push(json!({"type": "text", "text": format!("unsaved work was auto-saved to recovered files: {} (open_drawing on one to continue it)", paths.join(", "))}));
+            let shown: Vec<&str> = paths.iter().take(super::answer_cap::LISTED).map(String::as_str).collect();
+            let more = if total > shown.len() { format!(" and {} more (server_status lists them)", total - shown.len()) } else { String::new() };
+            c.push(json!({"type": "text", "text": format!("unsaved work was auto-saved to recovered files: {}{more} (open_drawing on one to continue it)", shown.join(", "))}));
         }
     }
 
@@ -870,6 +898,8 @@ pub fn serve(config: Config, input: impl BufRead + Send + 'static, output: impl 
         }
     }
     // The client hung up: let the running call finish (for a while), then keep unsaved work.
+    // AGREED LIMIT (owner, 2026-11-28): 60 s — after the client hangs up, a running call gets this long before the server saves the last state and
+    // exits — why: item 26 rule 5 — arbitrary by agreement.
     let deadline = Instant::now() + Duration::from_secs(60);
     while lock(&shared.busy).is_some() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
@@ -889,7 +919,6 @@ fn rpc_error(id: Value, c: i64, e: &ToolError) -> Value {
 fn starts_as_job(shared: &Shared, name: &str, args: &Value) -> bool {
     match args.get("async") {
         Some(Value::Bool(b)) => return *b,
-        Some(Value::String(s)) if s.eq_ignore_ascii_case("true") => return true,
         _ => {}
     }
     let key = match name {
@@ -948,6 +977,8 @@ fn submit(shared: &Arc<Shared>, work_tx: &mpsc::Sender<Work>, id: Value, name: &
                 progress: Progress::default(),
             },
         );
+        // AGREED LIMIT (owner, 2026-11-28): 200 jobs kept — an older finished one is forgotten, and job_status says so — why: item 26 rule 5 —
+        // arbitrary by agreement.
         while jobs.1.len() > 200 {
             let Some(old) = jobs.1.iter().find(|(_, j)| j.state != JobState::Running).map(|(k, _)| *k) else { break };
             jobs.1.remove(&old);
@@ -986,6 +1017,8 @@ fn submit(shared: &Arc<Shared>, work_tx: &mpsc::Sender<Work>, id: Value, name: &
     }
     let s = shared.clone();
     let tool = name.to_string();
+    // AGREED LIMIT (owner, 2026-11-28): an evict waits up to an hour before it answers as a job (saving every drawing can take that long) —
+    // why: item 26 rule 5 — arbitrary by agreement.
     let timeout = if name == "evict" { Duration::from_secs(3600) } else { shared.config.job_after };
     let _ = std::thread::Builder::new().name("cadcraft-wait".into()).spawn(move || match done_rx.recv_timeout(timeout) {
         Ok(result) => {
@@ -1142,17 +1175,19 @@ fn worker_loop(shared: &Shared, rx: mpsc::Receiver<Work>) {
                     Err(_) => JobState::Failed,
                 };
                 let dir = shared.config.settings.roots.write.clone();
-                let mut result = answer(r, Some((&tool, reads(&tool), usize::try_from(from).unwrap_or(0), dir.as_deref())));
-                if let Some(Value::Array(w)) = warnings
-                    && !w.is_empty()
-                {
-                    if let Some(sc) = result["structuredContent"].as_object_mut() {
-                        sc.insert("warnings".into(), Value::Array(w.clone()));
+                // the argument warnings go into the answer before the answer rule is applied (item 26: a list added after it could
+                // take the answer past the rule)
+                let r = match (r, warnings) {
+                    (Ok(mut reply), Some(Value::Array(w))) if !w.is_empty() => {
+                        if !reply.value.is_object() {
+                            reply.value = json!({"result": reply.value});
+                        }
+                        reply.value["warnings"] = Value::Array(w);
+                        Ok(reply)
                     }
-                    if let Some(c) = result["content"].as_array_mut() {
-                        c.push(json!({"type": "text", "text": format!("warnings: {}", w.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; "))}));
-                    }
-                }
+                    (r, _) => r,
+                };
+                let result = answer(r, Some((&tool, reads(&tool), usize::try_from(from).unwrap_or(0), dir.as_deref())));
                 publish(shared, &engine);
                 {
                     let mut jobs = lock(&shared.jobs);

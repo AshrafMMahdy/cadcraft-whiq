@@ -1045,6 +1045,7 @@ fn run_dof(s: &mut Session, p: &Value) -> Result<Value> {
 // ---------------- re-solve after edits ----------------
 
 /// CONSTRAINTINFER: most objects one command may place for inference to run.
+// AGREED LIMIT (owner, 2026-11-28): infer placed 50, scan 50_000; auto objects 200, candidates 2000; solver rows 800, params 4000, spline points 500, rigid points 256, members 100_000, work 1_000_000; DOF null cols 600, rank work 4e8, eval work 2e9, objects 10_00… — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E41]
 const MAX_INFER_PLACED: usize = 50;
 /// CONSTRAINTINFER: most objects scanned for what the placed ones touch.
 const MAX_INFER_SCAN: usize = 50_000;

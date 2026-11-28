@@ -5,6 +5,7 @@ pub(super) fn hatch(tags: &[Tag], t: &T) -> Option<EntityKind> {
     let (origin, background) = hatch_xdata(tags);
     let pattern = t.s(2).unwrap_or_else(|| "SOLID".into());
     let solid = t.i(70).unwrap_or(0) == 1;
+    // AGREED LIMIT (owner, 2026-11-28): loops clamp(0, 100_000); edges/vertices clamp(0, 1_000_000); spline knots clamp(0, 100_000); MAX_HATCH_SOURCES = 4096; MAX_PATTERN_LINES = 1024; MAX_PATTERN_DASHES = 256 — parts of a hatch past these counts are dropped on read — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D6]
     let n_loops = t.i(91).unwrap_or(0).clamp(0, 100_000) as usize;
     let mut loops = Vec::new();
     // Walk the boundary data after the 91 tag.
@@ -175,7 +176,7 @@ fn spline_edge(tags: &[Tag], index: &mut usize, vertices: &mut Vec<PolyVertex>) 
     while let Some(tag) = get(*index).filter(|tag| matches!(tag.code, 94 | 73 | 74 | 95 | 96)) {
         let count = tag.i64().clamp(0, 100_000) as usize;
         match tag.code {
-            94 => degree = count.clamp(1, 10),
+            94 => degree = count.clamp(1, 10), // (AutoCAD's highest spline degree, as the SPLINE reader: item 26, D4)
             95 => knot_count = count,
             96 => control_count = count,
             _ => {}

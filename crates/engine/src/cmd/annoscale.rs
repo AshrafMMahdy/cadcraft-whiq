@@ -51,6 +51,7 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 /// The most objects one command call reports scales for.
+// AGREED LIMIT (owner, 2026-11-28): MAX_REPORTED = 1000 (take) — scales reported for 1,000 objects — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E9]
 const MAX_REPORTED: usize = 1000;
 
 fn scale_json(sc: &AnnoScale) -> Value {

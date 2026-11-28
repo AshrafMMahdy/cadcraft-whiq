@@ -46,6 +46,7 @@ pub struct CmdLine {
 }
 
 /// The most history lines the command line shows above its bar.
+// AGREED LIMIT (owner, 2026-11-28): command-line lines 12; QuickCalc history 100, vars 50; compare drawn 20_000; dynamic grips 200; viewport settle 150 ms — DESKTOP | — why: item 26 rule 8, "the clone's desktop - agreed" (the desktop app) — arbitrary by agreement. [G7]
 pub const MAX_LINES: usize = 12;
 const LINE_H: f32 = 16.0;
 

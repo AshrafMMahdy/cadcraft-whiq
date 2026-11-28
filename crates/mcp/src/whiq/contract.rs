@@ -235,6 +235,16 @@ fn types_of(p: &Value) -> Vec<String> {
 fn coerce(p: &Value, v: &Value) -> Option<Value> {
     let types = types_of(p);
     let accepts = |t: &str| types.iter().any(|x| x == t);
+    // (3.0 for an integer is the integer 3: the tools read integers with as_u64, which takes 3.0 as no number and used the default)
+    if accepts("integer")
+        && !accepts("number")
+        && v.is_f64()
+        && let Some(f) = v.as_f64()
+        && f.fract() == 0.0
+        && f.abs() < 9.0e15
+    {
+        return Some(json!(f as i64));
+    }
     if types.is_empty() || types.iter().any(|t| type_matches(t, v)) {
         // Enums: match without regard to case or spelling.
         if let (Some(allowed), Some(s)) = (p["enum"].as_array(), v.as_str())
@@ -534,15 +544,25 @@ mod tests {
     }
 
     #[test]
-    fn arguments_are_forgiven() {
+    fn arguments_are_forgiven_in_spelling_and_refused_in_type() {
         let schema = json!({"type": "object", "properties": {
-            "section": {"type": "string", "enum": ["summary", "text"]}, "inline": {"type": "boolean"}, "limit": {"type": "integer"},
+            "section": {"type": "string", "enum": ["summary", "text"]}, "inline": {"type": "boolean"}, "limit": {"type": "integer", "minimum": 1},
             "layers_off": {"type": "array"},
-        }});
-        let args = json!({"Section": "TEXT", "inline": "true", "limit": "3", "bogus": 1, "layers_off": "A, B"});
+        }, "required": ["section"]});
+        // a name in another spelling and an enum value in another case are read (and said); a value of another type is left for the
+        // check to refuse (WHIQ item 26: "true" was true, "3" was 3, "A, B" a list); 3.0 is the integer 3
+        let args = json!({"Section": "TEXT", "inline": "true", "limit": 3.0, "bogus": 1, "layers_off": "A, B"});
         let (out, w) = normalize_args(&schema, args.as_object().unwrap());
-        assert_eq!(Value::Object(out), json!({"section": "text", "inline": true, "limit": 3, "layers_off": ["A", "B"]}));
+        assert_eq!(Value::Object(out.clone()), json!({"section": "text", "inline": "true", "limit": 3, "layers_off": "A, B"}));
         assert!(w.iter().any(|w| w.contains("unknown argument `bogus`")), "{w:?}");
+        let e = check_arguments("t", &schema, &out).unwrap_err();
+        assert!(e.contains("`inline` must be of type boolean (got the text \"true\": send it without quotes)"), "{e}");
+        let ok = |a: Value| check_arguments("t", &schema, a.as_object().unwrap());
+        assert!(ok(json!({"section": "text", "limit": 0})).unwrap_err().contains("`limit` must be 1 or more (got 0)"));
+        assert!(ok(json!({"section": "text", "limit": -2})).unwrap_err().contains("must be 1 or more"));
+        assert!(ok(json!({"section": "page"})).unwrap_err().contains("`section` must be one of"));
+        assert!(ok(json!({"limit": 2})).unwrap_err().contains("missing required argument `section`"));
+        assert!(ok(json!({"section": "text", "layers_off": ["A"], "limit": 2})).is_ok());
         let (out, _) = normalize_args(&json!({"properties": {"path": {"type": "string"}}}), json!({"file": "a.dwg"}).as_object().unwrap());
         assert_eq!(out["path"], "a.dwg");
     }

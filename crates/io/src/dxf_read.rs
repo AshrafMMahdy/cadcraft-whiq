@@ -83,6 +83,7 @@ type LayoutDef = (String, u32, String, PageSetup);
 
 /// Import DXF sections while sharing one materialized-table-cell budget across blocks and entity sections.
 fn read_budgeted(bytes: &[u8], mut table_cells_left: usize) -> Result<Drawing> {
+    entities::take_clamped_arrays();
     let tags = cadcraft_dxf::parse(bytes).map_err(|e| IoError::Format(e.to_string()))?;
     // Sections and entity records borrow the one copy of the groups (C3: copying them held the
     // file's groups three times over while a large drawing was read).
@@ -147,6 +148,15 @@ fn read_budgeted(bytes: &[u8], mut table_cells_left: usize) -> Result<Drawing> {
     }
     crate::dxf_raw::read(&secs, &mut d);
     d.skipped_records = skipped;
+    // (item 26, D3: a block array read short is said, never silent)
+    let short = entities::take_clamped_arrays();
+    if short > 0 {
+        d.read_notes.push(format!(
+            "{short} block array{} (MINSERT) of more than 10,000 columns or rows {} read with 10,000: counts, measures and a save see the shortened array",
+            if short == 1 { "" } else { "s" },
+            if short == 1 { "was" } else { "were" }
+        ));
+    }
     Ok(d)
 }
 

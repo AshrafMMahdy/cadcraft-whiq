@@ -16,6 +16,7 @@ use web_time::{Duration, Instant};
 use crate::CadApp;
 
 /// At most this many queued, in-flight or completed-but-not-yet-drained requests.
+// AGREED LIMIT (owner, 2026-11-28): screenshots 4, 64 MiB; profile 64 KiB, path 1024; UI font 96 MiB — DESKTOP | — why: item 26 rule 8, "the clone's desktop - agreed" (the desktop app) — arbitrary by agreement. [G6]
 pub(crate) const MAX_REQUESTS: usize = 4;
 /// CADCraft keeps its stricter 64 MiB per-image bound (the suite default is 128 MiB).
 pub(crate) const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;

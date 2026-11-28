@@ -92,6 +92,7 @@ pub(super) fn apply_override(base: &str, d: &Dimension) -> String {
 /// Largest dimension text produced by substituting the measurement into style/override text. Two
 /// modest strings can otherwise expand into gigabytes when the template holds many `<>` markers
 /// (CWE-789); past this the output is truncated rather than allocated unbounded.
+// AGREED LIMIT (owner, 2026-11-28): MAX_DIM_TEXT = 64 * 1024 — a dimension text expanding past 64 KiB is cut — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D26]
 const MAX_DIM_TEXT: usize = 64 * 1024;
 
 /// Replace every `<>` in `template` with `value`, with the expanded length checked against

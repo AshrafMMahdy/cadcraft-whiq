@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Common, Drawing, Entity, EntityKind, Insert, Lineweight};
 
 /// Most items one array may have (items × rows × levels), whatever MAXARRAY says.
+// AGREED LIMIT (owner, 2026-11-28): MAX_ARRAY_ITEMS = 10_000_000 ("whatever MAXARRAY says") — associative arrays past 10 M items — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D67]
 pub const MAX_ARRAY_ITEMS: u64 = 10_000_000;
 
 fn one() -> u32 {

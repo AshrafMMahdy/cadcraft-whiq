@@ -24,9 +24,11 @@ pub use template::{qnew_template, set_qnew_template};
 /// endless device must be rejected before it exhausts memory (CWE-400), so native opens read
 /// through [`crate::capped_read`] rather than buffering to EOF.
 #[cfg(not(target_arch = "wasm32"))]
+// AGREED LIMIT (owner, 2026-11-28): MAX_DRAWING_BYTES: usize = 512 << 20 — commands that read another drawing file (insert a file, compare) refuse files over 512 MB — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E3]
 const MAX_DRAWING_BYTES: usize = 512 << 20;
 /// Largest `.scr` script accepted from a local path.
 #[cfg(not(target_arch = "wasm32"))]
+// AGREED LIMIT (owner, 2026-11-28): MAX_SCRIPT_BYTES: usize = 64 << 20 — SCRIPT files over 64 MB refused — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E4]
 const MAX_SCRIPT_BYTES: usize = 64 << 20;
 
 /// Plot a space to PDF bytes with JSON options (`{paper?, landscape?, fit?, lineweights?, …}`).

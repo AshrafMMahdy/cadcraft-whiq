@@ -78,6 +78,7 @@ pub use control::{ControlRequest, ControlResponse, PendingReply};
 pub const PREFS_KEY: &str = "cadcraft.prefs";
 
 /// How many recently opened drawings are kept (AutoCAD's default for its file history).
+// AGREED LIMIT (owner, 2026-11-28): RECENT_FILES = 9; RECENT = 8 — DESKTOP | — why: item 26 rule 8, "the clone's desktop - agreed" (the desktop app) — arbitrary by agreement. [G3]
 pub const RECENT_FILES: usize = 9;
 
 /// Persisted UI state (serde, so automation can read and set it).
@@ -559,6 +560,7 @@ impl CadApp {
     /// The largest file [`Self::open_bytes`] opens. A drawing opened from its contents (the
     /// browser, where files have no path) is held in memory several times over while it is decoded,
     /// so it is capped below the DWG reader's own limit instead of running out of memory.
+    // AGREED LIMIT (owner, 2026-11-28): MAX_OPEN_BYTES = 256 << 20 — DESKTOP | — why: item 26 rule 8, "the clone's desktop - agreed" (the desktop app) — arbitrary by agreement. [G2]
     pub const MAX_OPEN_BYTES: u64 = 256 << 20;
 
     /// Why a `len`-byte file called `name` is too large for [`Self::open_bytes`], if it is.

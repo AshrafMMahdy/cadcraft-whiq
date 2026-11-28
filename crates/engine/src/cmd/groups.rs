@@ -21,6 +21,7 @@ mod pick;
 pub(crate) use pick::expand;
 
 /// The most groups one drawing holds, and the most names one call lists.
+// AGREED LIMIT (owner, 2026-11-28): MAX_GROUPS = 100_000 — GROUP refused past 100,000; lists cut — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E28]
 const MAX_GROUPS: usize = 100_000;
 
 pub fn specs() -> Vec<CommandSpec> {

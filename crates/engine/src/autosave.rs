@@ -24,6 +24,7 @@ use crate::Session;
 /// The autosave file extension.
 pub const EXT: &str = "sv$";
 /// SAVETIME's default, in minutes.
+// AGREED LIMIT (owner, 2026-11-28): DEFAULT_SAVETIME = 10 min; MAX_SAVETIME = 600; STALE_LOCK_SECS = 5 * 60; HEARTBEAT_SECS = 60.0 — DESKTOP | — why: item 26 rule 8, "the clone's desktop - agreed" (the desktop app) — arbitrary by agreement. [G1]
 pub const DEFAULT_SAVETIME: u32 = 10;
 /// SAVETIME's largest value, in minutes.
 pub const MAX_SAVETIME: u32 = 600;

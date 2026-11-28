@@ -162,6 +162,7 @@ fn typed(code: i32, text: &str) -> Value {
 }
 
 const BINARY_SENTINEL: &[u8] = b"AutoCAD Binary DXF\r\n\x1a\0";
+// AGREED LIMIT (owner, 2026-11-28): MAX_TAGS: usize = 50_000_000 — a DXF (or the DXF rendition of a DWG) of more than 50 million group codes is refused — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D13]
 /// Most group codes read from one file. A `Tag` takes 40 bytes plus its text, so this bounds the
 /// tag list to a few GB; real drawings stay far below (a 10 MB DWG is typically a few million).
 pub const MAX_TAGS: usize = 50_000_000;

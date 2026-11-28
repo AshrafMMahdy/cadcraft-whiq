@@ -21,6 +21,7 @@ use cadcraft_geom::{Bounds2, PolyVertex, Polyline, Vec2, region, shoelace};
 use super::{closed_loop, gap_tolerance, object_polys};
 
 /// Upper bound on the source objects of one loop that are traced (hostile files).
+// AGREED LIMIT (owner, 2026-11-28): MAX_SOURCES = 4096 (take); MAX_NEW_CHECKED = 1000 ("the ones beyond it stop being associative") — past 1,000 new hatches in one command (a bulk paste) the rest silently lose associativity — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E19]
 const MAX_SOURCES: usize = 4096;
 /// Upper bound on new associative hatches checked against their objects in one command (bulk
 /// paste); the ones beyond it stop being associative.

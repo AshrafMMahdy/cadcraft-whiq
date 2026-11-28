@@ -17,6 +17,7 @@ use crate::snap::{SnapHit, mode};
 use crate::{Result, Session};
 
 /// The most modifiers pending at once (bounds hostile scripts such as `FROM FROM FROM …`).
+// AGREED LIMIT (owner, 2026-11-28): MAX_FRAMES = 32; MAX_MODE_POINTS = 10_000 — typed point modifiers / fence and polygon points past these ignored — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E47]
 const MAX_FRAMES: usize = 32;
 
 /// The coordinates a point filter takes from its first point.

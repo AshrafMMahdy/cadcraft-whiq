@@ -11,6 +11,7 @@ use cadcraft_fonts::ParaProps;
 pub use cadcraft_fonts::{ListStyle, MTextColor, ParaAlign, TabKind};
 
 /// Largest paragraph indent or tab stop, in drawing units.
+// AGREED LIMIT (owner, 2026-11-28): indent 1e6 (clamp), atoms 1000 ("further codes are dropped"), chars 100_000, paragraphs 20_000 — the MTEXT editor model (textedit) drops formatting codes past 1,000 — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E46]
 const MAX_INDENT: f64 = 1e6;
 
 /// First placeholder character of the opaque codes (Unicode private use area).

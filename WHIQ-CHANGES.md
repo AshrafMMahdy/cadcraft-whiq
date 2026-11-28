@@ -339,3 +339,37 @@ Linux build the smoke against the built binary.
 `whiq-v0.1.1` (commit fc2bf39, workflow dispatch): take-off, scale hints, entity one-liners, layer
 types, markdown in the structured result, the hatch-ellipse and ellipse-ratio reader fixes. Same
 assets and checks as `whiq-v0.1.0`.
+
+## Item 26: no limit of ours the caller is not told about (2026-11-28)
+
+The platform's ledger item 26 (the owner's nine rules for the limits inside the engines we own, 2026-11-28), as GridCraft's, WordCraft's
+and DeckCraft's (their WHIQ-CHANGES, "Item 26"). Every row of the inventory (`docs/item26-inventory/cadcraft.md` in the platform) is
+refused in words, said in the answer, marked `AGREED LIMIT (owner, 2026-11-28)` with its reason, or removed. This replaces the
+`--max-result-bytes` row and the trimming paragraph of the tables above: there is no `--max-result-bytes` / `max_bytes` any more.
+
+- **One answer rule** (rule 2) — `crates/mcp/src/whiq/answer_cap.rs` (the platform's rule): over 131,072 characters every answer —
+  a tool's, a control tool's, an error's — is cut by structure and saved whole in the write root (`result_truncated`). A reading
+  tool pages by size with `continue_from` (read_drawing, search_drawing, list_commands and render_preview's tiles); a page that names
+  its own offset continues right after the items kept and keeps its total (it skipped the rest of the page and called the page's
+  length the total). `continue_from` is in the schema of reading tools only. A Markdown answer is written from the page kept (it was
+  written from the whole page before the cut). The argument warnings and the recovered-files note are inside the answer the rule
+  measures; a PNG tile counts as sent (base64).
+- **Lists** (rule 3) — a tool that changes the drawing shows 25 of each list with `<list>_total` / `<list>_note` naming the file; the
+  recovered-files note shows 25 with the total (server_status lists all).
+- **Wrong input refused in words** (rule 1) — arguments are checked against the schema (type, enum, minimum / maximum, required):
+  "yes", "3", "A,B", a number for a flag, a negative or zero limit, a tiles count that is not a whole number of 1 or more, a width
+  outside 16–8,192 (the renderer's bounds), `binary` with DWG, an unknown roundtrip version, `type: dimension` (no one kind), a
+  continue_from below 0 — each said, nothing done. 3.0 for an integer is 3 (it was read as no number and the default used). The CLI's
+  flags refuse values outside what works (`--job-after-ms 0`, `--open-job-mb 0`, `--max-memory-mb 0`, `--busy-after-ms` over 600,000).
+- **Said** (rules 4, 7) — the summary's 30 text samples (each to 200 characters, a cut one ends with "…") and 100 layer names, the
+  scale hints' first 20 texts, an entity's 300 / 80 characters, a title block's "likely" score and its rule, the take-off's rounding
+  to 0.001 drawing units, header variables not in the file (`units.not_in_file`), and a block array read short (read_notes).
+- **Faults fixed** — US survey units (codes 21–24) were "unitless" in the take-off; a fence of too many points was told it needs two
+  or more; a recovered file name stopped at 999; a coordinate that is not a number was answered as 0 (now null).
+- **Timers, memory, necessary and desktop limits marked** (rules 5, 6, 8): the runtime's timers and counts, the DWG bridge's DXF
+  bound, and every reader, renderer, PDF, font, geometry and command bound of the inventory (one mark each, its row's number at
+  the end).
+
+Tests: `apps/cadcraft-cli/tests/mcp_contract.rs` `item26_the_answer_rule_and_wrong_input_refused` (3,000 texts read page by page,
+each answer within the rule and every text once; a Markdown page and an error within it; wrong input refused; no changing tool takes
+continue_from or max_bytes), `crates/mcp/src/whiq/contract.rs` `arguments_are_forgiven_in_spelling_and_refused_in_type`.

@@ -101,6 +101,8 @@ fn lwpolyline(tags: &[Tag], c: &Common, t: &T) -> Option<EntityKind> {
 }
 
 fn spline(t: &T) -> Spline {
+    // AGREED LIMIT (owner, 2026-11-28): a spline's degree is read from 1 to 10 — why: item 26 rule 6, "Necessary limits - agreed" — necessary
+    // because 10 is AutoCAD's own highest spline degree (upstream issue #923: the hatch edge reader does the same).
     let degree = t.i(71).unwrap_or(3).clamp(1, 10) as usize;
     let knots = t.all_f(40);
     let control = t.pts(10);
@@ -169,8 +171,8 @@ pub(super) fn entity_with_table_budget(kind: &str, tags: &[Tag], table_cells_lef
                 scale,
                 rotation,
                 attribs: Vec::new(),
-                cols: t.i(70).unwrap_or(1).clamp(1, 10_000) as u32,
-                rows: t.i(71).unwrap_or(1).clamp(1, 10_000) as u32,
+                cols: arrayed(t.i(70)),
+                rows: arrayed(t.i(71)),
                 col_spacing,
                 row_spacing: t.fd(45, 0.0),
             })
@@ -283,6 +285,7 @@ pub(super) fn entity_with_table_budget(kind: &str, tags: &[Tag], table_cells_lef
 /// An ACAD_TABLE entity: sizes, cell texts and merges (DXF Reference), plus CADCraft's
 /// title/header flags, text height and style name from xdata when present.
 pub(super) fn acad_table(tags: &[Tag], table_cells_left: &mut usize) -> Table {
+    // AGREED LIMIT (owner, 2026-11-28): MAX_CELLS = 1_000_000; declared > MAX_CELLS \|\| (declared > 10_000 && n_cells < declared); rows/cols .min(10_000) (291-292) — a table of more than 10,000 rows or columns, or over 1,000,000 cells, is read short — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D5]
     const MAX_CELLS: usize = 1_000_000;
     let start = tags.iter().position(|x| x.code == 100 && x.str() == "AcDbTable").unwrap_or(0);
     let tail = tags.get(start..).unwrap_or(&[]);
@@ -660,4 +663,28 @@ fn helix(tags: &[Tag]) -> Helix {
         constrain: HelixConstrain::from_dxf(t.i(280).unwrap_or(2)),
     }
     .sanitized()
+}
+
+// AGREED LIMIT (owner, 2026-11-28): a block array (MINSERT) is read with at most 10,000 columns and 10,000 rows, and the drawing's
+// read_notes say how many were shortened (item 26, D3: it was silent, and a save wrote the shortened array) — why: item 26 rule 5,
+// "Timers, memory, and safety - agreed" — necessary because a damaged count would multiply into billions of copies everywhere the
+// array is measured or drawn.
+const MAX_ARRAY_SIDE: i64 = 10_000;
+
+thread_local! {
+    /// Block arrays shortened while this thread read a file (taken by [`take_clamped_arrays`]).
+    static CLAMPED_ARRAYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn arrayed(n: Option<i64>) -> u32 {
+    let n = n.unwrap_or(1);
+    if n > MAX_ARRAY_SIDE {
+        CLAMPED_ARRAYS.with(|c| c.set(c.get() + 1));
+    }
+    n.clamp(1, MAX_ARRAY_SIDE) as u32
+}
+
+/// How many block arrays the last read shortened (and resets the count).
+pub(crate) fn take_clamped_arrays() -> usize {
+    CLAMPED_ARRAYS.with(|c| c.replace(0))
 }

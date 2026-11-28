@@ -7,6 +7,7 @@ use cadcraft_geom::{Arc, Bounds2, EPS, Polyline, Vec2, bulge_to_arc};
 use crate::{Drawing, Entity, EntityKind, LwPolyline, Prim};
 
 /// Nested block references deeper than this are ignored (cyclic or hostile files).
+// AGREED LIMIT (owner, 2026-11-28): MAX_BLOCK_DEPTH: usize = 16 — block references nested deeper than 16 are ignored: their texts are not read, not measured in the take-off, not drawn, not in the extents — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D18]
 pub const MAX_BLOCK_DEPTH: usize = 16;
 
 /// Bounds of a single-line TEXT / ATTDEF / ATTRIB of `len` characters, following its justification

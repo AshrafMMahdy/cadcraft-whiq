@@ -174,6 +174,7 @@ enum Atom {
 }
 
 /// Upper bound on parsed atoms (hostile contents).
+// AGREED LIMIT (owner, 2026-11-28): MAX_ATOMS = 200_000; MAX_TABS = 64; MAX_STATES = 10_000; MAX_COLUMNS = 1_000; DEFAULT_TAB = 4.0; MAX_UNITS = 10_000.0 — MTEXT formatting past these ignored — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D62]
 const MAX_ATOMS: usize = 200_000;
 /// Scale of stacked text relative to the surrounding text.
 const STACK_SCALE: f64 = 0.7;

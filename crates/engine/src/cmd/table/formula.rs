@@ -12,6 +12,7 @@ use std::collections::{HashMap, VecDeque};
 use cadcraft_doc::{CellFormat, Table, TableStyle};
 
 /// The longest formula accepted (characters).
+// AGREED LIMIT (owner, 2026-11-28): formula length 1024, depth 32, range cells 100_000, formulas 20_000, dependency visits 4_000_000, arguments 256 — table formulas past these not evaluated / refused — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E16]
 pub const MAX_FORMULA_LEN: usize = 1024;
 /// Parenthesis / function / sign nesting.
 const MAX_DEPTH: usize = 32;

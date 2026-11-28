@@ -34,6 +34,7 @@ impl View {
     /// The view of `window` (drawing units), filling the image: `width` × `height` pixels when both
     /// are given; otherwise the side given (default 1600 wide) with the other matching the window's
     /// shape, each side 16..=8192.
+    // AGREED LIMIT (owner, 2026-11-28): v.round().clamp(16.0, 8192.0); w.unwrap_or(1600) — PNG width/height are held between 16 and 8,192 px — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D20]
     pub fn of_window(window: &Bounds2, width: Option<u32>, height: Option<u32>) -> View {
         let aspect = if window.width() > 1e-12 && window.height() > 1e-12 { window.width() / window.height() } else { 1.0 };
         let side = |v: f64| v.round().clamp(16.0, 8192.0) as u32;

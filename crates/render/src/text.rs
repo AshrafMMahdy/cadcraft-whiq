@@ -10,6 +10,7 @@ use lyon_tessellation::math::point;
 use lyon_tessellation::path::Path;
 use lyon_tessellation::{FillOptions, FillTessellator, FillVertex};
 
+// AGREED LIMIT (owner, 2026-11-28): MAX_POINTS = 16_384 per glyph outline (and coordinates over 1.0e6) — a glyph with more outline points is drawn empty — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D39]
 const MAX_POINTS: usize = 16_384;
 const MAX_ENTRIES: usize = 8192;
 const MAX_CACHE_BYTES: usize = 64 << 20;

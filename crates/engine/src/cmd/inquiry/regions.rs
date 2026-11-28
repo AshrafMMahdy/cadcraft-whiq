@@ -47,6 +47,7 @@ fn other(m: impl Into<String>) -> EngineError {
 }
 
 /// Most segment pairs compared when checking two regions for crossing boundaries.
+// AGREED LIMIT (owner, 2026-11-28): MAX_PAIRS = 50_000_000; MAX_CROSSING_SEGMENTS = 4_000 ("report no selfIntersection"); MAX_NAMES = 5_000 (take); MAX_SCAN = 5_000_000 — inquiry commands' bounds — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E31]
 const MAX_PAIRS: usize = 50_000_000;
 
 /// The regions among `hs` (others are left alone).

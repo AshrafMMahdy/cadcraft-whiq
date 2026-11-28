@@ -92,6 +92,7 @@ pub fn faces(bytes: &Arc<Vec<u8>>) -> Vec<Face> {
     }
 }
 
+// AGREED LIMIT (owner, 2026-11-28): MAX_FACES_PER_FILE = 32, MAX_FALLBACK_FILES = 24, MAX_FALLBACK_BYTES = 160 << 20, MAX_FALLBACK_FACES = 256, MAX_FAMILY_FILES = 6, MAX_FIRST_WORD_FILES = 24, MAX_LOADED_BYTES = 256 << 20, MAX_SCRIPT_FILES = 4, MAX_FILE_BYTES = 9… — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D60]
 const MAX_FACES_PER_FILE: u32 = 32;
 /// Bounds of the missing-glyph search: files loaded, bytes loaded, faces checked per character.
 const MAX_FALLBACK_FILES: usize = 24;
@@ -544,6 +545,7 @@ pub fn font_alt() -> String {
 }
 
 /// Set FONTALT ("" or "." clears it).
+// AGREED LIMIT (owner, 2026-11-28): a missing font → FONTFALLBACK fonts, then FONTALT, then installed fonts (CJK first), then bundled craft-fonts / the stroke font — text in a style whose font is missing is drawn in another font found on the host — why: item 26 rule 6, "Necessary limits - agreed" — necessary because AutoCAD does this) but host-dependent; not reported |. [D59]
 pub fn set_font_alt(name: &str) {
     prefs().alt = clean_name(name);
 }

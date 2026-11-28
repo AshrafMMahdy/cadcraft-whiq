@@ -487,6 +487,7 @@ fn boundary_at(s: &mut Session, q: Vec2) -> Result<Vec<Handle>> {
 }
 
 /// Most internal points one BOUNDARY call accepts (checked before the list is copied).
+// AGREED LIMIT (owner, 2026-11-28): MAX_BOUNDARY_POINTS = 256; MAX_BOUNDARY_OUTPUT = 1024 — BOUNDARY points per call / polylines made — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E18]
 const MAX_BOUNDARY_POINTS: usize = 256;
 /// Most polylines one BOUNDARY call may create. Each pick adds polylines the next pick traces
 /// against, so this bounds the aggregate tracing work of the batch.

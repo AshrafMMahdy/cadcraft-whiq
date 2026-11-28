@@ -25,6 +25,7 @@ use crate::{EngineError, Result, Session};
 /// Formats EXPORT writes (the io layer picks the writer from the extension).
 pub const EXPORT_FORMATS: &[&str] = &["dxf", "dwg", "svg", "png", "pdf"];
 /// Default and largest plot preview width, in pixels.
+// AGREED LIMIT (owner, 2026-11-28): PREVIEW_PX = 1200; MAX_PREVIEW_PX = 4096; .unwrap_or(PREVIEW_PX).clamp(16, MAX_PREVIEW_PX) — plot preview width default 1,200, held to 16–4,096 — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E7]
 const PREVIEW_PX: u64 = 1200;
 const MAX_PREVIEW_PX: u64 = 4096;
 /// Most sheets one PUBLISH plots.
@@ -516,6 +517,7 @@ fn run_publish(s: &mut Session, p: &Value) -> Result<Value> {
 // ---------- PDFBOOK ----------
 
 /// Frame sizes match a paper to this many millimetres.
+// AGREED LIMIT (owner, 2026-11-28): FRAME_TOL_MM = 0.5; MAX_FRAMES = 100_000 (take) — PDFBOOK looks at the first 100,000 model objects for sheet frames — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E8]
 const FRAME_TOL_MM: f64 = 0.5;
 /// Most frames one PDFBOOK looks at.
 const MAX_FRAMES: usize = 100_000;

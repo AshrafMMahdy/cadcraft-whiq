@@ -14,6 +14,7 @@ use super::{CommandSpec, bad, point_req, points_param, str_param, targets};
 use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Most arrowheads added by one call, and most multileaders aligned / collected by one call.
+// AGREED LIMIT (owner, 2026-11-28): MAX_ITEMS = 10_000 — refused — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E13]
 const MAX_ITEMS: usize = 10_000;
 
 pub fn specs() -> Vec<CommandSpec> {

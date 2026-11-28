@@ -104,6 +104,7 @@ pub fn alpha(transparency: u8) -> u8 {
 }
 
 /// The most transparent an object can be, in percent.
+// AGREED LIMIT (owner, 2026-11-28): MAX_TRANSPARENCY: u8 = 90 — transparency over 90 % drawn as 90 % — why: item 26 rule 6, "Necessary limits - agreed" — necessary because AutoCAD's own maximum) |. [D23]
 pub const MAX_TRANSPARENCY: u8 = 90;
 
 impl DisplayList {

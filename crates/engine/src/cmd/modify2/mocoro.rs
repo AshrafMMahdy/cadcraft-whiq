@@ -22,6 +22,7 @@ use crate::prompt::Drag;
 use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Most options one JSON call runs.
+// AGREED LIMIT (owner, 2026-11-28): MAX_OPS = 10_000; MAX_HISTORY = 1000 — MOCORO ops refused past 10,000; its undo keeps 1,000 — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E24]
 const MAX_OPS: usize = 10_000;
 /// Most options Undo can step back through; the oldest are dropped past it.
 const MAX_HISTORY: usize = 1000;

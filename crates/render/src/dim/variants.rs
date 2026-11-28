@@ -33,6 +33,7 @@ pub(super) fn draw_jogged_radius(config: &DimConfig<'_>, g: &mut DimGeometry, te
         let u = if u == Vec2::ZERO || !u.is_finite() { Vec2::X } else { u };
         let n = u.perp();
         let h = (o - center).dot(n);
+        // AGREED LIMIT (owner, 2026-11-28): jog_angle.clamp(5.0, 90.0), else 45.0 — — — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D46]
         let ang = if st.jog_angle.is_finite() { st.jog_angle.clamp(5.0, 90.0) } else { 45.0 }.to_radians();
         let run = h.abs() / ang.tan().max(1e-6);
         let tj = (jp - center).dot(u).clamp(0.0, r);
