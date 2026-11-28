@@ -507,13 +507,12 @@ fn pdf_hostile_options_and_empty() {
     let (w, h) = media_box(&bytes);
     assert!((w - 841.89).abs() < 0.01 && (h - 595.276).abs() < 0.01, "metric default is A4 landscape");
     let s = sample();
-    for o in [
-        serde_json::json!({"width": 1e308, "height": -5}),
-        serde_json::json!({"width": 1e308, "height": 1e308, "scale": 1e308, "fit": false}),
-        serde_json::json!({"scale": -1, "fit": false, "title": "a(b)\\c\u{e9}"}),
-        serde_json::json!(null),
-        serde_json::json!([1, 2]),
-    ] {
+    // WHIQ (item 26 rule 1): a wrong option is refused in words (it was dropped and the sheet fitted by default); a huge but valid
+    // size and scale still make a PDF; options that are no object are none.
+    for o in [serde_json::json!({"width": 1e308, "height": -5}), serde_json::json!({"scale": -1, "fit": false, "title": "a(b)\\c\u{e9}"})] {
+        assert!(plot(&s, &Space::Model, &o).is_err(), "{o}");
+    }
+    for o in [serde_json::json!({"width": 1e308, "height": 1e308, "scale": 1e308, "fit": false}), serde_json::json!(null), serde_json::json!([1, 2])] {
         check_pdf(&plot(&s, &Space::Model, &o).unwrap());
     }
 }

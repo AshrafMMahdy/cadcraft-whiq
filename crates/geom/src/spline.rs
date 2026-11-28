@@ -6,7 +6,7 @@ use crate::{Bounds2, Vec2};
 /// Largest B-spline degree treated as valid. Basis evaluation is O(degree²) per sample and
 /// tessellation takes O(degree) samples, so an unbounded degree (DXF/HATCH can declare up to
 /// 100 000) turns a tiny spline into billions of iterations (CWE-407). Real splines are low
-/// degree (AutoCAD caps at 11); above this a spline evaluates to its control polygon instead.
+/// degree (AutoCAD's highest is 10, and the readers hold a file's degree to it, saying so); above this a spline evaluates to its control polygon instead.
 // AGREED LIMIT (owner, 2026-11-28): MAX_DEGREE = 64; MAX_SAMPLES = 4000 per spline — a spline is drawn (and bounded) from at most 4,000 segments — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D63]
 pub const MAX_DEGREE: usize = 64;
 

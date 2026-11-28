@@ -50,6 +50,9 @@ fn payload(tags: &[Tag], marker: &str) -> Option<String> {
         }
         let s = t.str();
         if out.len() + s.len() > MAX_PAYLOAD {
+            cadcraft_geom::limits::hit("io.table.payload", || {
+                format!("CADCraft's own table records over {} MB were not read: those tables keep only what their DXF groups say (a bound against damaged files)", MAX_PAYLOAD >> 20)
+            });
             return None;
         }
         out.push_str(&s);
@@ -143,6 +146,9 @@ pub(crate) fn read_table_style(name: &str, tags: &[Tag]) -> TableStyle {
     // Our own complete cell styles replace what the groups could say.
     if let Some(p) = payload(tags, CELLSTYLES).and_then(|j| serde_json::from_str::<CellStylesPayload>(&j).ok()).filter(|p| p.v == 1) {
         st.cell_styles.clear();
+        if p.styles.len() > MAX_CELL_STYLES {
+            cadcraft_geom::limits::left_out("io.table.cell_styles", "cell styles of one table style", MAX_CELL_STYLES);
+        }
         for cs in p.styles.into_iter().take(MAX_CELL_STYLES) {
             if !cs.name.trim().is_empty() {
                 st.set_cell_style(cs);
@@ -210,11 +216,21 @@ pub(crate) fn read_table_xdata(tags: &[Tag], t: &mut Table) {
     t.row_styles = x.rows.into_iter().take(rows).map(|s| s.chars().take(255).collect()).collect();
     for (r, c, style, formula) in x.cells {
         if let Some(cell) = t.cells.get_mut(r).and_then(|row| row.get_mut(c)) {
+            // (item 26 rule 5: a cell-style name is cut at 255 characters, the DXF name limit; a formula of over 1,024 characters,
+            // the most the table formulas take (table/formula.rs), is not read — both said)
+            if style.chars().count() > 255 || formula.as_ref().is_some_and(|f| f.chars().count() > 1024) {
+                cadcraft_geom::limits::hit("io.table.cell_text", || {
+                    "table cells: a cell style name over 255 characters was cut, and a formula over 1,024 characters was not read (only its value is kept)".into()
+                });
+            }
             cell.style = style.chars().take(255).collect();
             cell.formula = formula.filter(|f| f.chars().count() <= 1024);
         }
     }
     t.breaks = x.breaks.map(|mut b| {
+        if b.heights.len() > MAX_TABLE_PARTS || b.offsets.len() > MAX_TABLE_PARTS {
+            cadcraft_geom::limits::left_out("io.table.parts", "parts of one broken table", MAX_TABLE_PARTS);
+        }
         b.heights.truncate(MAX_TABLE_PARTS);
         b.offsets.truncate(MAX_TABLE_PARTS);
         b

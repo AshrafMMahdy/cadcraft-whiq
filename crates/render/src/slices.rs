@@ -69,6 +69,7 @@ pub fn build_layout_slices<E>(
             continue;
         };
         if viewports >= MAX_VIEWPORTS {
+            super::viewports::viewports_hit();
             continue;
         }
         viewports += 1;

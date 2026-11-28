@@ -14,7 +14,7 @@ use super::{bad, point_param, points_param};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Most fence points the JSON form takes.
-// AGREED LIMIT (owner, 2026-11-28): 10,000 points at most in a fence, refused in words past it — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because the trim is worked against every point. [E26]
+// AGREED LIMIT (owner, 2026-11-28): (2..=MAX_FENCE) with MAX_FENCE = 10_000 — a fence of over 10,000 points is refused with a wrong message — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E26]
 const MAX_FENCE: usize = 10_000;
 
 /// TRIMEXTENDMODE: 1 (default) Quick, 0 Standard.

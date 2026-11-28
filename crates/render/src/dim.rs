@@ -20,7 +20,7 @@ pub use arrowheads::{ArrowGeom, Arrowhead, arrow, arrowhead};
 pub use text::{DimText, format_linear_value};
 
 /// Most DIMBREAK gaps drawn per dimension.
-// AGREED LIMIT (owner, 2026-11-28): MAX_BREAKS = 1000 — DIMBREAK gaps past 1,000 per dimension not drawn — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D24]
+// AGREED LIMIT (owner, 2026-11-28): MAX_BREAKS = 1000 — DIMBREAK gaps past 1,000 per dimension not drawn; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D24]
 const MAX_BREAKS: usize = 1000;
 
 /// What a dimension line primitive is (for DIMCLRD / DIMCLRE colours).
@@ -316,6 +316,9 @@ pub fn dimension_geometry_with(d: &Dimension, st: &DimStyle, dimscale: f64, font
         text_angle = d.text_rotation;
     }
     // DIMBREAK: gaps in the dimension and extension lines.
+    if d.marks.breaks.len() > MAX_BREAKS {
+        cadcraft_geom::limits::left_out("render.dim.breaks", "dimension breaks of one dimension (not drawn)", MAX_BREAKS);
+    }
     for b in d.marks.breaks.iter().take(MAX_BREAKS) {
         g.cut(b.at.xy(), b.size / 2.0, None);
     }

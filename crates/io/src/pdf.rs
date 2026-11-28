@@ -40,16 +40,16 @@ mod fonts;
 /// PDF points per millimetre.
 const PT_PER_MM: f64 = 72.0 / 25.4;
 /// Largest sheet side we accept, in millimetres (PDF viewers cap pages at 200 inches anyway).
-// AGREED LIMIT (owner, 2026-11-28): MAX_SHEET_MM: f64 = 5080.0; .clamp(1.0, MAX_SHEET_MM) — a sheet side over 5,080 mm (200 in) is shrunk to it — why: item 26 rule 6, "Necessary limits - agreed" — necessary because PDF viewers' page limit, ISO 32000 Annex C) |. [D48]
+// AGREED LIMIT (owner, 2026-11-28): MAX_SHEET_MM: f64 = 5080.0; .clamp(1.0, MAX_SHEET_MM) — a sheet side over 5,080 mm (200 in) is shrunk to it; said in the answer's warnings when it is hit — why: item 26 rule 6, "Necessary limits - agreed" — necessary because a PDF page side is at most 200 in (ISO 32000, Annex C). [D48]
 const MAX_SHEET_MM: f64 = 5080.0;
 /// Most sheets (pages) in one file.
-// AGREED LIMIT (owner, 2026-11-28): MAX_PAGES: usize = 256; MAX_PLOT_SHEETS = 256; MAX_SHEETS = 256 — a PDF holds at most 256 sheets (export `space: all`, plot, publish) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D47]
+// AGREED LIMIT (owner, 2026-11-28): MAX_PAGES: usize = 256; MAX_PLOT_SHEETS = 256; MAX_SHEETS = 256 — a PDF holds at most 256 sheets (export space: all, plot, publish) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D47]
 pub const MAX_PAGES: usize = 256;
 /// Most PDF layers in one file; objects on further layers print without one.
-// AGREED LIMIT (owner, 2026-11-28): MAX_LAYERS: usize = 4096 ("objects on further layers print without one") — PDF layers past 4,096 not made — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D52]
+// AGREED LIMIT (owner, 2026-11-28): MAX_LAYERS: usize = 4096 ("objects on further layers print without one") — PDF layers past 4,096 not made; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D52]
 const MAX_LAYERS: usize = 4096;
 /// Longest PDF layer name, in characters.
-// AGREED LIMIT (owner, 2026-11-28): layer names take(1000); title and page labels take(1000); MAX_LINKS = 10_000; MAX_URL = 2048; plot style table name take(260) — — — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D53]
+// AGREED LIMIT (owner, 2026-11-28): layer names take(1000); title and page labels take(1000); MAX_LINKS = 10_000; MAX_URL = 2048; plot style table name take(260) — PDF layer names, the title and page labels are cut at 1,000 characters; links past 10,000 and URLs over 2,048 characters are not made; a plot style table name is at most 260 characters (refused past it); said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D53]
 const MAX_LAYER_NAME: usize = 1000;
 /// Most link annotations in one file, and the longest link target (bytes).
 const MAX_LINKS: usize = 10_000;
@@ -153,7 +153,7 @@ impl PdfOptions {
     /// Parse `{paper?, width?, height?, landscape?, fit?, scale?, center?, offset?: [x,y] mm,
     /// lineweights?, compress?, title?, window?: [[x1, y1], [x2, y2]], margins?: [l, b, r, t] (mm),
     /// hyperlinks?: bool, plotTransparency?: bool}`.
-    // AGREED LIMIT (owner, 2026-11-28): num(…).filter(|x| x.is_finite()); scale … .filter(|s| *s > 0.0); malformed window/margins/offset → None; layers default true; compress default true; hyperlinks default true — a zero/negative `scale` or a malformed `window`/`mar… — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D51]
+    // AGREED LIMIT (owner, 2026-11-28): num(…).filter(|x| x.is_finite()); scale … .filter(|s| *s > 0.0); malformed window/margins/offset → None; layers default true; compress default true; hyperlinks default true — a zero or negative scale, a malformed window, margins or paper size, or a resolution outside 50–2,400 dpi is refused in words — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D51]
     pub fn from_json(v: &Value) -> PdfOptions {
         let num = |k: &str| v.get(k).and_then(Value::as_f64).filter(|x| x.is_finite());
         let paper_mm = match (num("width"), num("height")) {
@@ -167,7 +167,7 @@ impl PdfOptions {
             layers: v.get("layers").and_then(Value::as_bool).unwrap_or(true),
             include_off_layers: v.get("offLayers").and_then(Value::as_bool).unwrap_or(false),
             links: links_json(v.get("links")),
-            plot_style_table: v.get("plotStyleTable").and_then(Value::as_str).map(|s| s.chars().take(260).collect()),
+            plot_style_table: v.get("plotStyleTable").and_then(Value::as_str).map(str::to_string),
             paper: v.get("paper").and_then(Value::as_str).map(str::to_string),
             paper_mm,
             landscape: v.get("landscape").and_then(Value::as_bool),
@@ -214,6 +214,37 @@ fn valid_plot_offset(offset: [f64; 2]) -> bool {
 /// Reject malformed offsets at the JSON plotting boundary, before a permissive option parser
 /// could treat them as absent.
 pub(crate) fn validate_plot_offset_json(v: &Value) -> Result<()> {
+    // WHIQ (item 26 rule 1, the blind review's 6): a wrong option is refused in words — the parser below would treat it as absent
+    // and fit or frame the sheet by default (a zero `scale` exported a fitted sheet, `window: [[0, 0]]` the whole drawing)
+    let bad = |m: &str| Err(IoError::Format(m.to_string()));
+    if let Some(s) = v.get("scale")
+        && !s.as_f64().is_some_and(|s| s.is_finite() && s > 0.0)
+    {
+        return bad("`scale` must be a number above 0: paper units per drawing unit (1 is 1:1, 0.01 is 1:100)");
+    }
+    if let Some(w) = v.get("window")
+        && window(Some(w)).is_none()
+    {
+        return bad("`window` must be [[x1, y1], [x2, y2]]: two corners, in drawing units, of a box with a width and a height");
+    }
+    if let Some(m) = v.get("margins")
+        && margins(Some(m)).is_none()
+    {
+        return bad("`margins` must be [left, bottom, right, top] in mm, each from 0 to 1,000");
+    }
+    if (v.get("width").is_some() || v.get("height").is_some())
+        && !["width", "height"].iter().all(|k| v.get(*k).and_then(Value::as_f64).is_some_and(|x| x.is_finite() && x > 0.0))
+    {
+        return bad("`width` and `height` give the paper size in mm together, each a number above 0");
+    }
+    if v.get("plotStyleTable").and_then(Value::as_str).is_some_and(|s| s.chars().count() > 260) {
+        return bad("`plotStyleTable` is a file name of at most 260 characters");
+    }
+    if let Some(r) = v.get("resolution")
+        && !r.as_f64().is_some_and(|r| r.is_finite() && (50.0..=2400.0).contains(&r))
+    {
+        return bad("`resolution` must be from 50 to 2,400 dpi");
+    }
     if let Some(raw) = v.get("offset")
         && offset(Some(raw)).is_none()
     {
@@ -438,9 +469,24 @@ fn plot_outcome(
     }
 }
 
+/// PDF links past [`MAX_LINKS`] are left out, and said (item 26 rule 5).
+fn links_hit() {
+    cadcraft_geom::limits::left_out("io.pdf.links", "hyperlinks of one PDF (not made)", MAX_LINKS);
+}
+
+/// PDF layers past [`MAX_LAYERS`] are not made, and said (item 26 rule 5).
+fn layers_hit() {
+    cadcraft_geom::limits::hit("io.pdf.layers", || {
+        format!("drawing layers past {} were not made PDF layers: their objects print on no layer of their own", cadcraft_geom::limits::thousands(MAX_LAYERS))
+    });
+}
+
 /// `[{handle: "1A" | 26, url}]` → (handle, url) pairs; malformed entries are skipped.
 fn links_json(v: Option<&Value>) -> Vec<(Handle, String)> {
     let Some(a) = v.and_then(Value::as_array) else { return Vec::new() };
+    if a.len() > MAX_LINKS {
+        links_hit();
+    }
     a.iter()
         .take(MAX_LINKS)
         .filter_map(|l| {
@@ -453,7 +499,7 @@ fn links_json(v: Option<&Value>) -> Vec<(Handle, String)> {
 }
 
 /// The page setup a plot of `space` uses, with overrides applied.
-// AGREED LIMIT (owner, 2026-11-28): model-space PDF with no paper: PageSetup::default() = "ANSI A (8.50 x 11.00 Inches)", landscape, margins 6.35 mm; A4 when the drawing's paper unit is mm — an export of model space without `paper` is Letter-size (or A4 for a met… — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D49]
+// AGREED LIMIT (owner, 2026-11-28): model-space PDF with no paper: PageSetup::default() = "ANSI A (8.50 x 11.00 Inches)", landscape, margins 6.35 mm; A4 when the drawing's paper unit is mm — an export of model space without paper is Letter (ANSI A) landscape, or A4 landscape for a drawing in millimetres; the export answer says the paper and that it was the default — why: item 26 rule 4, "Defaults - agreed" — arbitrary by agreement. [D49]
 pub fn page_for(d: &Drawing, space: &Space, o: &PdfOptions) -> Result<PageSetup> {
     let mut page = match space.layout() {
         Some(n) => d.layout(n).map(|l| l.page.clone()).ok_or_else(|| IoError::Format(format!("no layout `{n}`")))?,
@@ -477,8 +523,8 @@ pub fn page_for(d: &Drawing, space: &Space, o: &PdfOptions) -> Result<PageSetup>
     }
     if let Some((w, h)) = o.paper_mm {
         page.paper = format!("User ({w:.2} x {h:.2} MM)");
-        page.width_mm = w.min(MAX_SHEET_MM);
-        page.height_mm = h.min(MAX_SHEET_MM);
+        page.width_mm = w;
+        page.height_mm = h;
     }
     if let Some(l) = o.landscape {
         page.landscape = l;
@@ -489,6 +535,11 @@ pub fn page_for(d: &Drawing, space: &Space, o: &PdfOptions) -> Result<PageSetup>
     // The plot device's margins bound a model-space plot (a layout's come with its page setup).
     if let (Space::Model, Some(m)) = (space, o.margins) {
         page.margins_mm = m;
+    }
+    if !(1.0..=MAX_SHEET_MM).contains(&page.width_mm) || !(1.0..=MAX_SHEET_MM).contains(&page.height_mm) {
+        cadcraft_geom::limits::hit("io.pdf.sheet", || {
+            "PDF sheets with a side over 5,080 mm (200 in, the most a PDF page holds) or under 1 mm were made 5,080 mm or 1 mm on that side".into()
+        });
     }
     page.width_mm = page.width_mm.clamp(1.0, MAX_SHEET_MM);
     page.height_mm = page.height_mm.clamp(1.0, MAX_SHEET_MM);
@@ -746,7 +797,11 @@ impl Groups {
     /// turns layers that are off on to plot them).
     fn add(&mut self, doc: &mut kr::Document, d: &Drawing, layers: &[u32]) {
         for l in layers {
-            if self.ids.len() >= MAX_LAYERS || self.ids.contains_key(l) {
+            if self.ids.contains_key(l) {
+                continue;
+            }
+            if self.ids.len() >= MAX_LAYERS {
+                layers_hit();
                 continue;
             }
             let Some(layer) = d.layers.get(*l as usize) else { continue };
@@ -810,7 +865,7 @@ fn sheet(d: &Drawing, space: &Space, o: &PdfOptions, links_to: &[(Handle, String
     };
     let k = unit_mm * PT_PER_MM;
     let window = o.window.filter(|w| matches!(space, Space::Model) && !w.is_empty());
-    // AGREED LIMIT (owner, 2026-11-28): let fit = o.fit.unwrap_or(window.is_some() \|\| matches!(space, Space::Model)) — model space and windows are scaled to fit unless `scale` is given — why: item 26 rule 6, "Necessary limits - agreed" — necessary because it is necessary default |. [D50]
+    // AGREED LIMIT (owner, 2026-11-28): let fit = o.fit.unwrap_or(window.is_some() || matches!(space, Space::Model)) — model space and windows are scaled to fit unless scale is given — why: item 26 rule 4, "Defaults - agreed" — necessary because a model-space plot has no paper scale of its own. [D50]
     let fit = o.fit.unwrap_or(window.is_some() || matches!(space, Space::Model));
     // Chord tolerance: about 0.05 mm on paper.
     let est = plot_scale(&window.unwrap_or_else(|| d.extents(space)), &sheet, fit, o.scale);
@@ -860,8 +915,12 @@ fn sheet(d: &Drawing, space: &Space, o: &PdfOptions, links_to: &[(Handle, String
     if o.layers {
         let mut seen = std::collections::HashSet::new();
         for l in &list.prim_layers {
-            if (*l as usize) < d.layers.len() && layers.len() < MAX_LAYERS && seen.insert(*l) {
-                layers.push(*l);
+            if (*l as usize) < d.layers.len() && seen.insert(*l) {
+                if layers.len() < MAX_LAYERS {
+                    layers.push(*l);
+                } else {
+                    layers_hit();
+                }
             }
         }
     }
@@ -896,6 +955,9 @@ pub(crate) fn placement(space: &Space, bounds: &Bounds2, fit: bool, sheet: &Shee
 /// The hyperlinks to plot: the options' own, then (with [`PdfOptions::hyperlinks`]) those the
 /// drawing file gave its entities as `PE_URL` extended data, at most [`MAX_LINKS`] in all.
 fn all_links(d: &Drawing, o: &PdfOptions) -> Vec<(Handle, String)> {
+    if o.links.len() > MAX_LINKS {
+        links_hit();
+    }
     let mut out: Vec<(Handle, String)> = o.links.iter().take(MAX_LINKS).cloned().collect();
     if !o.hyperlinks {
         return out;
@@ -910,6 +972,9 @@ fn all_links(d: &Drawing, o: &PdfOptions) -> Vec<(Handle, String)> {
         .collect();
     read.sort_by_key(|(h, _)| *h);
     read.dedup_by_key(|(h, _)| *h);
+    if read.len() > MAX_LINKS.saturating_sub(out.len()) {
+        links_hit();
+    }
     out.extend(read.into_iter().take(MAX_LINKS.saturating_sub(out.len())));
     out
 }
@@ -919,6 +984,9 @@ fn all_links(d: &Drawing, o: &PdfOptions) -> Vec<(Handle, String)> {
 fn pe_url(xdata: &[cadcraft_doc::RawTag]) -> Option<String> {
     let start = xdata.iter().position(|t| t.code == 1001 && t.value.trim().eq_ignore_ascii_case("PE_URL"))?;
     let url = xdata.get(start + 1..)?.iter().take_while(|t| t.code != 1001).find(|t| t.code == 1000)?.value.trim();
+    if url.len() > MAX_URL {
+        cadcraft_geom::limits::hit("io.pdf.url", || "hyperlinks (PE_URL) longer than 2,048 characters were not put in the PDF".into());
+    }
     (!url.is_empty() && url.len() <= MAX_URL).then(|| url.to_string())
 }
 
@@ -975,12 +1043,15 @@ pub(crate) fn plot_scale(b: &Bounds2, sheet: &Sheet, fit: bool, scale: Option<f6
 
 /// Largest coordinate written (points); a primitive reaching further is clipped to the plot
 /// area first. The PDF writer's geometry is `f32`.
-// AGREED LIMIT (owner, 2026-11-28): MAX_COORD: f64 = 1.0e7 (points; clipped first) — geometry past 10 M points clipped — why: item 26 rule 6, "Necessary limits - agreed" — necessary because f32 PDF writer) |. [D54]
+// AGREED LIMIT (owner, 2026-11-28): MAX_COORD: f64 = 1.0e7 (points; clipped first) — geometry past 10 M points clipped; said in the answer's warnings when it is hit — why: item 26 rule 6, "Necessary limits - agreed" — necessary because the PDF writer holds coordinates as 32-bit floats. [D54]
 const MAX_COORD: f64 = 1.0e7;
 
 /// A point in points as the writer's `f32`, or `None` when it is not finite or out of range.
 fn coord(p: Vec2) -> Option<(f32, f32)> {
     let ok = |v: f64| v.is_finite() && v.abs() <= MAX_COORD;
+    if p.is_finite() && !(ok(p.x) && ok(p.y)) {
+        cadcraft_geom::limits::hit("io.pdf.coord", || "PDF shapes reaching past 10,000,000 points from the page (the most the PDF writer holds) were left out".into());
+    }
     (ok(p.x) && ok(p.y)).then_some((p.x as f32, p.y as f32))
 }
 

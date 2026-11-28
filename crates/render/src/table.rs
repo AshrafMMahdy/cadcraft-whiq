@@ -10,7 +10,7 @@ use cadcraft_geom::Vec2;
 use crate::{Builder, Ctx, Ink, ink};
 
 /// The most cells laid out (rows × columns); larger tables draw only their outline.
-// AGREED LIMIT (owner, 2026-11-28): MAX_LAYOUT_CELLS = 1_000_000 ("larger tables draw only their outline"); rows/cols .min(10_000) — a table over 1 M cells is drawn as its outline only; rows past 10,000 not laid out — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D38]
+// AGREED LIMIT (owner, 2026-11-28): MAX_LAYOUT_CELLS = 1_000_000 ("larger tables draw only their outline"); rows/cols .min(10_000) — a table over 1 M cells is drawn as its outline only; rows past 10,000 not laid out; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D38]
 pub const MAX_LAYOUT_CELLS: usize = 1_000_000;
 
 /// A border segment.
@@ -203,7 +203,13 @@ fn layout(d: &Drawing, t: &Table) -> TableGeom {
         return g;
     }
     let cov = coverage(t);
+    if t.row_heights.len() > 10_000 || t.col_widths.len() > 10_000 {
+        cadcraft_geom::limits::left_out("render.table.rows", "rows or columns of one table (not laid out)", 10_000);
+    }
     if rows.saturating_mul(cols) > MAX_LAYOUT_CELLS || cov.is_err() {
+        cadcraft_geom::limits::hit("render.table.outline", || {
+            "tables of more than 1,000,000 cells (or whose merged cells take more work than that) were drawn as their outline only (a work bound)".into()
+        });
         let (w, h) = (x_at(cols), y_at(rows));
         let corners = [p(0.0, 0.0), p(w, 0.0), p(w, h), p(0.0, h), p(0.0, 0.0)];
         for s in corners.windows(2) {

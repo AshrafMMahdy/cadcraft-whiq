@@ -162,6 +162,9 @@ impl ParaProps {
     }
 
     fn push_tab(&mut self, t: (f64, TabKind)) {
+        if self.tabs.len() >= MAX_TABS && t.0 >= 0.0 {
+            cadcraft_geom::limits::left_out("fonts.mtext.tabs", "tab stops of one MTEXT paragraph (not used)", MAX_TABS);
+        }
         if self.tabs.len() < MAX_TABS && t.0 >= 0.0 {
             let at = self.tabs.partition_point(|(p, _)| *p < t.0);
             self.tabs.insert(at, t);
@@ -294,6 +297,9 @@ impl Paragraphs {
                         'p' => {
                             let (a, n) = arg(&chars, i);
                             i = n;
+                            if out.states.len() >= MAX_STATES {
+                                cadcraft_geom::limits::left_out("fonts.mtext.states", "formatting changes of one MTEXT (not applied)", MAX_STATES);
+                            }
                             if out.states.len() < MAX_STATES
                                 && let Some(st) = out.states.get(cur)
                             {
@@ -582,7 +588,12 @@ pub(super) fn layout(contents: &str, p: &MTextParams, base: &Fmt) -> MTextLayout
     let cols = p.columns.as_ref().filter(|_| width > 0.0);
     let max_cols = match cols {
         Some(c) if c.dynamic => MAX_COLUMNS,
-        Some(c) => c.count.clamp(1, MAX_COLUMNS),
+        Some(c) => {
+            if c.count > MAX_COLUMNS {
+                cadcraft_geom::limits::left_out("fonts.mtext.columns", "columns of one MTEXT (not laid out)", MAX_COLUMNS);
+            }
+            c.count.clamp(1, MAX_COLUMNS)
+        }
         None => 1,
     };
     let col_height = |c: usize| -> f64 {

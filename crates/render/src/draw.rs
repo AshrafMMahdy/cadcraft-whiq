@@ -310,6 +310,9 @@ fn draw_wipeout(b: &mut Builder, ctx: &Ctx, w: &cadcraft_doc::Wipeout, rgb: Ink,
 }
 
 fn draw_dimension(b: &mut Builder, ctx: &Ctx, e: &Entity, dm: &cadcraft_doc::Dimension, lw: f32, lt: Option<&cadcraft_doc::Linetype>, ltscale: f64) {
+    if ctx.depth >= cadcraft_doc::MAX_BLOCK_DEPTH && dm.block.is_some() {
+        cadcraft_doc::block_depth_hit();
+    }
     if let Some(blk) = dm.block.as_ref().and_then(|n| ctx.d.block(n))
         && ctx.depth < cadcraft_doc::MAX_BLOCK_DEPTH
     {
@@ -323,6 +326,12 @@ fn draw_dimension(b: &mut Builder, ctx: &Ctx, e: &Entity, dm: &cadcraft_doc::Dim
         let boxes: Vec<Vec<Vec2>> = if g.text_fill.is_empty() {
             Vec::new()
         } else {
+            if blk.entities.iter().filter(|be| matches!(be.kind, EntityKind::MText(_) | EntityKind::Text(_))).count() > MAX_FILL_TEXTS {
+                cadcraft_geom::limits::left_out("render.dim.fill_texts", "texts of one dimension given a DIMTFILL background", MAX_FILL_TEXTS);
+            }
+            if blk.entities.iter().filter(|be| matches!(be.kind, EntityKind::Solid(_))).count() > MAX_FILL_SOLIDS {
+                cadcraft_geom::limits::left_out("render.dim.fill_solids", "solids of one dimension block looked at for text backgrounds", MAX_FILL_SOLIDS);
+            }
             let solids: Vec<&Entity> =
                 blk.entities.iter().map(|be| &**be).filter(|be| matches!(be.kind, EntityKind::Solid(_))).take(MAX_FILL_SOLIDS).collect();
             // A text's own box (no gap): a SOLID holding all its corners is its background.

@@ -116,7 +116,7 @@ impl Interactive for LayoutM {
             Stage::Option => Prompt::new("Enter layout option", KW).kw(OPTIONS).default("set"),
             Stage::CopyFrom => with_cur(Prompt::new("Enter name of layout to copy", Accept::TEXT)),
             Stage::CopyTo(from) => {
-                let next = s.doc().ok().and_then(|d| (2..=10_000).map(|i| format!("{from} ({i})")).find(|n| d.layout(n).is_none()));
+                let next = s.doc().ok().map(|d| crate::cmd::free_name(2, |i| format!("{from} ({i})"), |n| d.layout(n).is_some()));
                 let p = Prompt::new("Enter layout name for copy", Accept::TEXT);
                 match next {
                     Some(n) => p.default(n),

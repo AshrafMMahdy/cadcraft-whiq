@@ -274,6 +274,9 @@ impl Walk<'_> {
                         let name = i.block.clone();
                         self.both(&layer, |b| *b.blocks.entry(name.clone()).or_default() += n);
                     }
+                    if expand && depth >= cadcraft_engine::doc::MAX_BLOCK_DEPTH {
+                        cadcraft_engine::doc::block_depth_hit();
+                    }
                     if expand
                         && depth < cadcraft_engine::doc::MAX_BLOCK_DEPTH
                         && !via.iter().any(|b| b.eq_ignore_ascii_case(&i.block))

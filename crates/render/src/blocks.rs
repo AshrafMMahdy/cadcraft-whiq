@@ -42,6 +42,7 @@ pub(crate) fn sub_ctx<'a>(ctx: &Ctx<'a>, e: &Entity, m: Mat3) -> Ctx<'a> {
 
 pub(crate) fn insert(b: &mut Builder, ctx: &Ctx, e: &Entity, ins: &cadcraft_doc::Insert, rgb: Ink) {
     if ctx.depth >= cadcraft_doc::MAX_BLOCK_DEPTH {
+        cadcraft_doc::block_depth_hit();
         return;
     }
     // A block drawn as a box (`Options::blocks_as_boxes`): the whole reference, an array included, is one

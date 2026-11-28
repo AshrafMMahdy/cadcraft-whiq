@@ -13,7 +13,7 @@ use crate::cmd::{CommandSpec, bad, str_param, targets};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Longest attribute value a string replacement may produce (bytes).
-// AGREED LIMIT (owner, 2026-11-28): MAX_VALUE = 65_536 bytes — a find/replace that would make an attribute longer than 64 KiB is not applied — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E37]
+// AGREED LIMIT (owner, 2026-11-28): MAX_VALUE = 65_536 bytes — a find/replace that would make an attribute longer than 64 KiB is not applied; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E37]
 const MAX_VALUE: usize = 65_536;
 
 pub(super) fn attedit_spec() -> CommandSpec {
@@ -188,6 +188,9 @@ fn replaced(value: &str, find: &str, with: &str) -> Option<String> {
     }
     let n = value.matches(find).count();
     let len = value.len().checked_sub(n.checked_mul(find.len())?)?.checked_add(n.checked_mul(with.len())?)?;
+    if len > MAX_VALUE {
+        cadcraft_geom::limits::hit("engine.attedit.value", || "attribute replacements that would make a value longer than 64 KiB were not applied".into());
+    }
     (len <= MAX_VALUE).then(|| value.replace(find, with))
 }
 

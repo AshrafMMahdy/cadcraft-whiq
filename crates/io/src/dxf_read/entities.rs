@@ -103,7 +103,7 @@ fn lwpolyline(tags: &[Tag], c: &Common, t: &T) -> Option<EntityKind> {
 fn spline(t: &T) -> Spline {
     // AGREED LIMIT (owner, 2026-11-28): a spline's degree is read from 1 to 10 — why: item 26 rule 6, "Necessary limits - agreed" — necessary
     // because 10 is AutoCAD's own highest spline degree (upstream issue #923: the hatch edge reader does the same).
-    let degree = t.i(71).unwrap_or(3).clamp(1, 10) as usize;
+    let degree = crate::held_degree(t.i(71).unwrap_or(3));
     let knots = t.all_f(40);
     let control = t.pts(10);
     let weights = t.all_f(41);
@@ -285,18 +285,26 @@ pub(super) fn entity_with_table_budget(kind: &str, tags: &[Tag], table_cells_lef
 /// An ACAD_TABLE entity: sizes, cell texts and merges (DXF Reference), plus CADCraft's
 /// title/header flags, text height and style name from xdata when present.
 pub(super) fn acad_table(tags: &[Tag], table_cells_left: &mut usize) -> Table {
-    // AGREED LIMIT (owner, 2026-11-28): MAX_CELLS = 1_000_000; declared > MAX_CELLS \|\| (declared > 10_000 && n_cells < declared); rows/cols .min(10_000) (291-292) — a table of more than 10,000 rows or columns, or over 1,000,000 cells, is read short — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D5]
+    // AGREED LIMIT (owner, 2026-11-28): MAX_CELLS = 1_000_000; declared > MAX_CELLS || (declared > 10_000 && n_cells < declared); rows/cols .min(10_000) (291-292) — a table of more than 10,000 rows or columns, or over 1,000,000 cells, is read short; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D5]
     const MAX_CELLS: usize = 1_000_000;
     let start = tags.iter().position(|x| x.code == 100 && x.str() == "AcDbTable").unwrap_or(0);
     let tail = tags.get(start..).unwrap_or(&[]);
     let first_cell = tail.iter().position(|x| x.code == 171).unwrap_or(tail.len());
     let head = T(tail.get(..first_cell).unwrap_or(&[]));
+    if head.i(91).unwrap_or(0) > 10_000 || head.i(92).unwrap_or(0) > 10_000 {
+        cadcraft_geom::limits::hit("io.table.read", || {
+            "tables of more than 10,000 rows or columns, or over 1,000,000 cells, were read short or empty (a bound against damaged files)".into()
+        });
+    }
     let mut rows = usize::try_from(head.i(91).unwrap_or(0)).unwrap_or(0).min(10_000);
     let mut cols = usize::try_from(head.i(92).unwrap_or(0)).unwrap_or(0).min(10_000);
     // Large declared sizes must be backed by cell records (no allocation from a bare count).
     let n_cells = tail.iter().filter(|x| x.code == 171).count();
     let declared = rows.saturating_mul(cols);
     if declared > MAX_CELLS || (declared > 10_000 && n_cells < declared) {
+        cadcraft_geom::limits::hit("io.table.read", || {
+            "tables of more than 10,000 rows or columns, or over 1,000,000 cells, were read short or empty (a bound against damaged files)".into()
+        });
         rows = 0;
         cols = 0;
     }

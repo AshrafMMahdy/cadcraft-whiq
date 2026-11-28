@@ -79,7 +79,7 @@ fn chained(s: &Session, prev: &Dimension, next: Vec2, baseline: bool) -> EntityK
 }
 
 /// Most dimensions one DIMCONTINUE/DIMBASELINE call adds.
-// AGREED LIMIT (owner, 2026-11-28): MAX_CHAIN = 100_000 — DIMCONTINUE/DIMBASELINE `points` — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E11]
+// AGREED LIMIT (owner, 2026-11-28): MAX_CHAIN = 100_000 — DIMCONTINUE/DIMBASELINE points — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E11]
 pub(super) const MAX_CHAIN: usize = 100_000;
 
 fn chain_run(s: &mut Session, p: &Value, baseline: bool) -> Result<Value> {

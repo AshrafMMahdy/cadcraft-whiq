@@ -7,8 +7,18 @@ use cadcraft_geom::{Arc, Bounds2, EPS, Polyline, Vec2, bulge_to_arc};
 use crate::{Drawing, Entity, EntityKind, LwPolyline, Prim};
 
 /// Nested block references deeper than this are ignored (cyclic or hostile files).
-// AGREED LIMIT (owner, 2026-11-28): MAX_BLOCK_DEPTH: usize = 16 — block references nested deeper than 16 are ignored: their texts are not read, not measured in the take-off, not drawn, not in the extents — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D18]
+// AGREED LIMIT (owner, 2026-11-28): MAX_BLOCK_DEPTH: usize = 16 — block references nested deeper than 16 are ignored: their texts are not read, not measured in the take-off, not drawn, not in the extents; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D18]
 pub const MAX_BLOCK_DEPTH: usize = 16;
+
+/// Say that a block reference past [`MAX_BLOCK_DEPTH`] was left out (item 26 rule 5: a bound is said when it is hit).
+pub fn block_depth_hit() {
+    cadcraft_geom::limits::hit("doc.block_depth", || {
+        format!(
+            "block references nested more than {MAX_BLOCK_DEPTH} levels deep (or a block that contains itself) were left out: \
+             their objects are not read, measured, drawn or counted in the extents (a bound against damaged files)"
+        )
+    });
+}
 
 /// Bounds of a single-line TEXT / ATTDEF / ATTRIB of `len` characters, following its justification
 /// the same way the renderer places it (the stroke font is about 0.88 of the height per character).
@@ -110,7 +120,11 @@ impl<'a> BlockBoundsCache<'a> {
     /// inner part). Contents on layers turned off are left out. Empty for a missing or empty block, or
     /// at [`MAX_BLOCK_DEPTH`].
     pub fn contents(&mut self, d: &'a Drawing, name: &str, depth: usize) -> Bounds2 {
-        let Some(blk) = d.block(name).filter(|_| depth < MAX_BLOCK_DEPTH) else { return Bounds2::EMPTY };
+        let Some(blk) = d.block(name) else { return Bounds2::EMPTY };
+        if depth >= MAX_BLOCK_DEPTH {
+            block_depth_hit();
+            return Bounds2::EMPTY;
+        }
         if let Some(b) = self.0.get(&(blk.name.as_str(), depth)) {
             return *b;
         }
@@ -167,6 +181,7 @@ fn bounds_in<'a>(d: &'a Drawing, e: &Entity, depth: usize, blocks: &mut HashMap<
         EntityKind::MText(t) => mtext_box(t),
         EntityKind::Insert(ins) => {
             if depth >= MAX_BLOCK_DEPTH {
+                block_depth_hit();
                 return Bounds2::EMPTY;
             }
             // A reference to a missing block (an unloaded xref, a purged definition) or to an empty
@@ -226,6 +241,9 @@ fn bounds_in<'a>(d: &'a Drawing, e: &Entity, depth: usize, blocks: &mut HashMap<
                 })
                 .unwrap_or(0.18 * d.header.f64("DIMSCALE", 1.0).max(1e-9));
             b = b.expand(th * 2.5);
+            if depth >= MAX_BLOCK_DEPTH && dm.block.as_ref().and_then(|n| d.block(n)).is_some() {
+                block_depth_hit();
+            }
             if let Some(blk) = dm.block.as_ref().and_then(|n| d.block(n))
                 && depth < MAX_BLOCK_DEPTH
             {

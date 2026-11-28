@@ -92,7 +92,7 @@ pub fn faces(bytes: &Arc<Vec<u8>>) -> Vec<Face> {
     }
 }
 
-// AGREED LIMIT (owner, 2026-11-28): MAX_FACES_PER_FILE = 32, MAX_FALLBACK_FILES = 24, MAX_FALLBACK_BYTES = 160 << 20, MAX_FALLBACK_FACES = 256, MAX_FAMILY_FILES = 6, MAX_FIRST_WORD_FILES = 24, MAX_LOADED_BYTES = 256 << 20, MAX_SCRIPT_FILES = 4, MAX_FILE_BYTES = 9… — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D60]
+// AGREED LIMIT (owner, 2026-11-28): MAX_FACES_PER_FILE = 32, MAX_FALLBACK_FILES = 24, MAX_FALLBACK_BYTES = 160 << 20, MAX_FALLBACK_FACES = 256, MAX_FAMILY_FILES = 6, MAX_FIRST_WORD_FILES = 24, MAX_LOADED_BYTES = 256 << 20, MAX_SCRIPT_FILES = 4, MAX_FILE_BYTES = 96 << 20 ("never read"), MAX_SHAPED_POINTS = 8_000_000, MAX_OUTLINE_POINTS = 65_536 — the host-font search stops at these; a font file over 96 MB is never used; a shaped line stops at 8 M outline points; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D60]
 const MAX_FACES_PER_FILE: u32 = 32;
 /// Bounds of the missing-glyph search: files loaded, bytes loaded, faces checked per character.
 const MAX_FALLBACK_FILES: usize = 24;
@@ -278,6 +278,7 @@ fn read_file(path: &std::path::Path) -> Option<Vec<u8>> {
     /// Font files larger than this are never read.
     const MAX_FILE_BYTES: u64 = 96 << 20;
     if std::fs::metadata(path).ok()?.len() > MAX_FILE_BYTES {
+        cadcraft_geom::limits::hit("fonts.file_size", || "font files over 96 MB were not used: text in them was drawn in another font".into());
         return None;
     }
     std::fs::read(path).ok()
@@ -545,7 +546,6 @@ pub fn font_alt() -> String {
 }
 
 /// Set FONTALT ("" or "." clears it).
-// AGREED LIMIT (owner, 2026-11-28): a missing font → FONTFALLBACK fonts, then FONTALT, then installed fonts (CJK first), then bundled craft-fonts / the stroke font — text in a style whose font is missing is drawn in another font found on the host — why: item 26 rule 6, "Necessary limits - agreed" — necessary because AutoCAD does this) but host-dependent; not reported |. [D59]
 pub fn set_font_alt(name: &str) {
     prefs().alt = clean_name(name);
 }
@@ -566,6 +566,7 @@ fn wants_fallback(c: char) -> bool {
     !(c.is_whitespace() || c.is_control() || (0xE000..=0xF8FF).contains(&u) || u >= 0xF_0000 || (u & 0xFFFE) == 0xFFFE)
 }
 
+// AGREED LIMIT (owner, 2026-11-28): a missing font → FONTFALLBACK fonts, then FONTALT, then installed fonts (CJK first), then bundled craft-fonts / the stroke font — text in a style whose font is missing is drawn in another font found on the host (FONTALT, then FONTFALLBACK, then installed fonts) — why: item 26 rule 4, "Defaults - agreed" — necessary because AutoCAD does the same; the font used depends on the host's fonts. [D59]
 /// A face that has `c`, for text whose own font lacks it: FONTFALLBACK fonts, then FONTALT,
 /// then installed fonts (wide-coverage CJK fonts first). Bounded and cached.
 pub fn fallback_for(c: char) -> Option<Face> {
@@ -817,7 +818,11 @@ pub(crate) fn text_glyph_at(g: &GlyphOutline, c: char, origin: Vec2, scale: f64,
 /// Charge source outline points before copying and transforming a glyph.
 /// Return `None` without spending fuel when it cannot fit; empty outlines remain valid at zero budget.
 pub(crate) fn place_glyph_budgeted(g: &GlyphOutline, x: f64, h: f64, wf: f64, shear: f64, points_left: &mut usize) -> Option<Vec<Vec<Vec2>>> {
-    *points_left = points_left.checked_sub(g.points)?;
+    let Some(left) = points_left.checked_sub(g.points) else {
+        cadcraft_geom::limits::hit("fonts.shaped_points", || "lines of text past 8,000,000 outline points were drawn only up to there".into());
+        return None;
+    };
+    *points_left = left;
     Some(place_glyph(g, x, h, wf, shear))
 }
 

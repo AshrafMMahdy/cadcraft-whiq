@@ -437,7 +437,11 @@ impl<'a> Counter<'a> {
     /// A dimension drawn from its block: every entity of it (no unit for the copy).
     fn dimension(&mut self, e: &Entity, dm: &cadcraft_doc::Dimension, depth: usize, block_layer: Option<&str>) -> u64 {
         let d = self.d;
-        let Some(blk) = dm.block.as_ref().and_then(|n| d.block(n)).filter(|_| depth < MAX_BLOCK_DEPTH) else { return 0 };
+        let Some(blk) = dm.block.as_ref().and_then(|n| d.block(n)) else { return 0 };
+        if depth >= MAX_BLOCK_DEPTH {
+            cadcraft_doc::block_depth_hit();
+            return 0;
+        }
         self.note_layer(Self::layer_of(e, block_layer));
         let inner = Self::inner_layer(e, block_layer);
         let key = self.key_of(blk, true, depth, inner);
@@ -451,6 +455,7 @@ impl<'a> Counter<'a> {
 
     fn insert(&mut self, e: &Entity, ins: &cadcraft_doc::Insert, depth: usize, block_layer: Option<&str>) -> u64 {
         if depth >= MAX_BLOCK_DEPTH {
+            cadcraft_doc::block_depth_hit();
             return 0;
         }
         let d = self.d;

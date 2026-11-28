@@ -15,7 +15,7 @@ use crate::ttf::{self, Face};
 use crate::{Shaped, bidi, stroke};
 
 /// Longest line (characters) laid out this way; longer lines keep one glyph per character.
-// AGREED LIMIT (owner, 2026-11-28): MAX_CHARS = 10_000 ("longer lines keep one glyph per character") — an Arabic (shaped) line over 10,000 characters is drawn unshaped — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D61]
+// AGREED LIMIT (owner, 2026-11-28): MAX_CHARS = 10_000 ("longer lines keep one glyph per character") — an Arabic (shaped) line over 10,000 characters is drawn unshaped; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D61]
 const MAX_CHARS: usize = 10_000;
 
 /// What draws a piece of a run.
@@ -53,6 +53,11 @@ impl Src {
 /// glyph per character) or shaping failed.
 pub(crate) fn shape(primary: Option<&Face>, s: &str, height: f64, width_factor: f64, oblique: f64) -> Option<Shaped> {
     let chars = crate::decode_controls(s);
+    if chars.len() > MAX_CHARS {
+        cadcraft_geom::limits::hit("fonts.shaped_line", || {
+            "lines of Arabic or other shaped script over 10,000 characters were drawn unshaped: one glyph per character, letters not joined".into()
+        });
+    }
     if chars.is_empty() || chars.len() > MAX_CHARS {
         return None;
     }

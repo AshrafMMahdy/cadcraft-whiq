@@ -65,6 +65,11 @@ pub fn triangulate_evenodd(loops: &[Vec<Vec2>]) -> Vec<Vec2> {
                 if !cuts.is_empty() {
                     cuts.sort_by(f64::total_cmp);
                     cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+                    if cuts.len() > cuts_left {
+                        cadcraft_geom::limits::hit("render.fill.cuts", || {
+                            "filled areas whose edges cross themselves more than 100,000 times were filled without splitting at the rest of the crossings (a work bound): parts of the fill may be wrong".into()
+                        });
+                    }
                     cuts.truncate(cuts_left);
                     cuts_left -= cuts.len();
                     // Push the parts top-down so the lowest is processed first.
@@ -92,7 +97,7 @@ pub fn triangulate_evenodd(loops: &[Vec<Vec2>]) -> Vec<Vec2> {
 }
 
 /// How many extra slab boundaries crossings may add over one region.
-// AGREED LIMIT (owner, 2026-11-28): MAX_CROSSING_CUTS = 100_000 — fill slab cuts per region — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D42]
+// AGREED LIMIT (owner, 2026-11-28): MAX_CROSSING_CUTS = 100_000 — fill slab cuts per region; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D42]
 const MAX_CROSSING_CUTS: usize = 100_000;
 
 fn x_at(e: &(Vec2, Vec2), y: f64) -> f64 {

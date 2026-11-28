@@ -12,7 +12,7 @@ use crate::cmd::{CommandSpec, bad, has_doc, str_param};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 
 /// The longest description a block takes, in characters.
-// AGREED LIMIT (owner, 2026-11-28): MAX_LEN = 255 — block description — why: item 26 rule 6, "Necessary limits - agreed" — necessary because DXF) |. [E38]
+// AGREED LIMIT (owner, 2026-11-28): MAX_LEN = 255 — block description — why: item 26 rule 6, "Necessary limits - agreed" — necessary because DXF holds a block description of at most 255 characters. [E38]
 const MAX_LEN: usize = 255;
 
 pub(super) fn description_spec() -> CommandSpec {

@@ -186,8 +186,7 @@ fn layout_name(cmd: &str, d: &Drawing, name: &str) -> Result<String> {
 }
 
 fn next_layout_name(d: &Drawing) -> String {
-    // AGREED LIMIT (owner, 2026-11-28): new layout names (1..=10_000) then "Layout"; copy names (2..=10_000); name lists .take(10_000); layer merge .take(10_000); xref bind names (0..10_000) — past 10,000 names in a list the rest are ignored; past 10,000 layouts a ne… — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E35]
-    (1..=10_000).map(|i| format!("Layout{i}")).find(|n| d.layout(n).is_none()).unwrap_or_else(|| "Layout".into())
+    super::free_name(1, |i| format!("Layout{i}"), |n| d.layout(n).is_some())
 }
 
 /// The page setup new layouts get: ANSI A landscape (imperial) or ISO A4 landscape (metric).
@@ -303,7 +302,7 @@ fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
         Some(t) => check_name("layout.copy", s.doc()?, t, None)?,
         None => {
             let d = s.doc()?;
-            (2..=10_000).map(|i| format!("{from} ({i})")).find(|n| d.layout(n).is_none()).ok_or_else(|| bad("layout.copy", "no free name"))?
+            super::free_name(2, |i| format!("{from} ({i})"), |n| d.layout(n).is_some())
         }
     };
     let d = s.doc_mut()?;
@@ -508,7 +507,10 @@ fn parse_scale(v: &Value) -> Option<f64> {
     (s.is_finite() && s > 0.0).then_some(s)
 }
 
+// AGREED LIMIT (owner, 2026-11-28): 10,000 names a list (layer lists of a viewport, the per-viewport colours, the layers to merge) —
+// past them the rest are not used, and said — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E35]
 fn layer_list(p: &Value, key: &str) -> Vec<String> {
+    names_hit(p.get(key));
     match p.get(key) {
         Some(Value::String(s)) => s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).take(10_000).collect(),
         Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).take(10_000).collect(),
@@ -571,6 +573,9 @@ fn run_viewport_set(s: &mut Session, p: &Value) -> Result<Value> {
     // Per-viewport layer colours: {layer: colour} (null clears the override).
     let mut colors: Vec<(String, Option<cadcraft_color::Color>)> = Vec::new();
     if let Some(m) = p.get("colors").and_then(Value::as_object) {
+        if m.len() > 10_000 {
+            cadcraft_geom::limits::left_out("engine.names.list", "names of one list in a command (not used)", 10_000);
+        }
         for (layer, c) in m.iter().take(10_000) {
             let col = match c {
                 Value::Null => None,
@@ -915,3 +920,15 @@ fn plot_window(s: &Session, p: &Value, cmd: &str, space: &Space) -> Result<Optio
 
 #[cfg(test)]
 mod tests;
+
+/// A list of names over 10,000 is used up to there, and said (item 26 rule 5).
+pub(crate) fn names_hit(v: Option<&Value>) {
+    let n = match v {
+        Some(Value::String(s)) => s.split(',').filter(|x| !x.trim().is_empty()).count(),
+        Some(Value::Array(a)) => a.len(),
+        _ => 0,
+    };
+    if n > 10_000 {
+        cadcraft_geom::limits::left_out("engine.names.list", "names of one list in a command (not used)", 10_000);
+    }
+}

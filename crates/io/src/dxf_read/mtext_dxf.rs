@@ -7,7 +7,7 @@ use cadcraft_doc::{MText, MTextColumnType, MTextColumns};
 use cadcraft_dxf::Tag;
 
 /// Upper bound on column heights read from a file.
-// AGREED LIMIT (owner, 2026-11-28): MAX_COLUMNS = 1_000 — MTEXT column heights past 1,000 dropped — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D7]
+// AGREED LIMIT (owner, 2026-11-28): MAX_COLUMNS = 1_000 — MTEXT column heights past 1,000 dropped; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D7]
 const MAX_COLUMNS: usize = 1_000;
 
 /// Decode the contents' `^I` (tab), `^J` (line feed) and `^ ` (caret). Other carets stay as
@@ -115,6 +115,9 @@ pub(crate) fn read_columns(tags: &[Tag]) -> Option<(MTextColumns, f64)> {
     };
     let cols = tags.get(start..).unwrap_or_default();
     let first = |code: i32| cols.iter().find(|t| t.code == code);
+    if cols.iter().filter(|t| t.code == 50).count() > MAX_COLUMNS {
+        cadcraft_geom::limits::left_out("io.mtext.columns", "column heights of one MTEXT", MAX_COLUMNS);
+    }
     let heights: Vec<f64> = cols.iter().filter(|t| t.code == 50).take(MAX_COLUMNS).map(|t| finite(t.f64()).max(0.0)).collect();
     let count = first(76).map(Tag::i64).unwrap_or(heights.len() as i64).clamp(1, MAX_COLUMNS as i64);
     let auto_height = first(79).map(Tag::i64).unwrap_or(0) != 0;

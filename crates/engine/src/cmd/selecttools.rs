@@ -106,6 +106,9 @@ fn similar_objects(s: &Session, d: &Drawing, refs: &[Handle], mode: u32) -> Vec<
         return Vec::new();
     }
     let Some(store) = d.space(&s.space()) else { return Vec::new() };
+    if store.len() > MAX_SCAN {
+        super::qselect::scan_hit();
+    }
     store.iter().take(MAX_SCAN).filter(|e| d.is_visible(e) && refs.iter().any(|r| similar(e, r, mode))).map(|e| e.handle).collect()
 }
 
@@ -225,6 +228,9 @@ fn run_isolate(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("isolateobjects", "none of the given objects exist"));
     }
     let keep_set: std::collections::HashSet<Handle> = keep.iter().copied().collect();
+    if d.space(&s.space()).is_some_and(|st| st.len() > MAX_SCAN) {
+        super::qselect::scan_hit();
+    }
     let others: Vec<Handle> = d
         .space(&s.space())
         .map(|st| st.iter().take(MAX_SCAN).filter(|e| !keep_set.contains(&e.handle)).map(|e| e.handle).collect())

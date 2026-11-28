@@ -129,6 +129,9 @@ fn build_space(d: &Drawing, space: &Space, opts: &Options, plotting: bool) -> Di
         let mut viewports = 0usize;
         for e in store.iter() {
             if paper && let EntityKind::Viewport(vp) = &e.kind {
+                if viewports >= MAX_VIEWPORTS {
+                    super::viewports::viewports_hit();
+                }
                 if viewports < MAX_VIEWPORTS {
                     viewports += 1;
                     viewport(&mut b, d, e, vp);
@@ -504,6 +507,7 @@ fn walk_space(d: &Drawing, space: &Space, plotting: bool, opts: &Options, table:
         for e in store.iter() {
             let more = if let EntityKind::Viewport(vp) = &e.kind {
                 if viewports >= MAX_VIEWPORTS {
+                    super::viewports::viewports_hit();
                     continue;
                 }
                 viewports += 1;

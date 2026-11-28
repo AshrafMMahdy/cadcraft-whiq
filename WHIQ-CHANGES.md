@@ -360,8 +360,25 @@ refused in words, said in the answer, marked `AGREED LIMIT (owner, 2026-11-28)` 
   "yes", "3", "A,B", a number for a flag, a negative or zero limit, a tiles count that is not a whole number of 1 or more, a width
   outside 16–8,192 (the renderer's bounds), `binary` with DWG, an unknown roundtrip version, `type: dimension` (no one kind), a
   continue_from below 0 — each said, nothing done. 3.0 for an integer is 3 (it was read as no number and the default used). The CLI's
-  flags refuse values outside what works (`--job-after-ms 0`, `--open-job-mb 0`, `--max-memory-mb 0`, `--busy-after-ms` over 600,000).
-- **Said** (rules 4, 7) — the summary's 30 text samples (each to 200 characters, a cut one ends with "…") and 100 layer names, the
+  flags refuse values outside what works (`--job-after-ms 0`, `--open-job-mb 0`, `--max-memory-mb 0`); `--busy-after-ms` takes any
+  wait (the 600,000 cap was a limit nobody agreed). An `edit` op's fields are checked too (`action: 7`, `references: "no"` were read as
+  the default and a block's references deleted); `type: "dim"` is refused as `dimension`. A system variable outside its range
+  (MAXARRAY, GRIDMAJOR, PICKBOX, APERTURE, GRIPSIZE, CURSORSIZE) is refused, not held to it; so are a plot preview width outside
+  16–4,096, a `maxPairs` over 100 M, TABLE `cells` past 2,000 rows or 200 columns, and a PDF / PNG plot's zero or negative `scale`,
+  malformed `window` / `margins` / paper size, `resolution` outside 50–2,400 dpi or plot style name over 260 characters (each was
+  dropped and the sheet fitted or framed by default).
+- **Bounds said when hit** (rule 5) — `cadcraft_geom::limits`: the code that stops at a bound records it, and the server puts it
+  in that call's `warnings` (one line a bound, with how many times). Blocks nested past 16 (read, take-off, picture, extents), the
+  reader's hatch, MLINE, multileader, region, image, table, MTEXT, object, xdata and extension-data bounds, a spline degree over 10,
+  the renderer's viewports, clips, dimension breaks and fills, hatch islands, duplicates, pattern families, dash runs and work,
+  linetype texts, plot-style patterns, table outlines, glyphs, transparency and lineweight maxima, the PDF writer's sheet size,
+  layers, links, URLs, coordinates and fonts, a PNG plot drawn at a lower resolution, the DWG bridge's table merges, the commands'
+  PDFBOOK, annotative-scale, DIMBREAK, DATAEXTRACTION, hatch-associativity, QSELECT, HATCHEDIT, name-list, attribute and MTEXT-editor
+  bounds, fit-point splines and shaped lines. A layout or bound-xref name is searched without a count (past 10,000 it ended on a
+  name that could clash). A tool name read as another (`plot` as export) is said; an error keeps the argument warnings.
+- **Said** (rules 4, 7) — export says the version it wrote (and that it was the drawing's own), a model-space PDF's paper and
+  orientation (and that they were the default), an SVG's / PNG's default width; `edit`'s description says the op defaults; the
+  roundtrip's 20 lost-text and 5 MTEXT examples say their totals and when a content was cut. The summary's 30 text samples (each to 200 characters, a cut one ends with "…") and 100 layer names, the
   scale hints' first 20 texts, an entity's 300 / 80 characters, a title block's "likely" score and its rule, the take-off's rounding
   to 0.001 drawing units, header variables not in the file (`units.not_in_file`), and a block array read short (read_notes).
 - **Faults fixed** — US survey units (codes 21–24) were "unitless" in the take-off; a fence of too many points was told it needs two
@@ -370,6 +387,14 @@ refused in words, said in the answer, marked `AGREED LIMIT (owner, 2026-11-28)` 
   bound, and every reader, renderer, PDF, font, geometry and command bound of the inventory (one mark each, its row's number at
   the end).
 
+- **From the blind review** — the recovered-files note and a cut answer of an error or a control tool are held to the rule and saved
+  in the write root; a page with one item larger than a page keeps that item and continues right after it (450 items were skipped);
+  title_block pages its own list; a non-atomic edit names its failed ops (`failed_ops`), and an atomic one's error lists 25 of its
+  results with the total; a DWG's read notes keep the DXF reader's (the block-array note was lost).
+
 Tests: `apps/cadcraft-cli/tests/mcp_contract.rs` `item26_the_answer_rule_and_wrong_input_refused` (3,000 texts read page by page,
 each answer within the rule and every text once; a Markdown page and an error within it; wrong input refused; no changing tool takes
-continue_from or max_bytes), `crates/mcp/src/whiq/contract.rs` `arguments_are_forgiven_in_spelling_and_refused_in_type`.
+continue_from or max_bytes) and `item26_review_paging_refusals_bounds_and_defaults` (an MTEXT larger than a page among 600 texts,
+op fields refused, failed ops named, warnings on an error, a tool alias said, MAXARRAY and PDF options refused, export defaults said,
+blocks nested 19 deep said by read_drawing and render_preview and not carried to the next call), `crates/mcp/src/whiq/contract.rs`
+`arguments_are_forgiven_in_spelling_and_refused_in_type`, `crates/geom/src/limits.rs`.

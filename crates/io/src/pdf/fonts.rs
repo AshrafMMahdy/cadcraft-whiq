@@ -13,7 +13,7 @@ use cadcraft_render::{DisplayList, PlotText};
 use craft_pdf::write::backend::text::Font;
 
 /// Most embedded fonts in one file.
-// AGREED LIMIT (owner, 2026-11-28): MAX_FONTS: usize = 64; MAX_FONT_BYTES: usize = 256 << 20 — fonts past 64 (or 256 MiB of font files) are not embedded; their text is drawn another way (outlines) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D55]
+// AGREED LIMIT (owner, 2026-11-28): MAX_FONTS: usize = 64; MAX_FONT_BYTES: usize = 256 << 20 — fonts past 64 (or 256 MiB of font files) are not embedded; their text is drawn another way (outlines); said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D55]
 const MAX_FONTS: usize = 64;
 /// Most font file data embedded from in one file (bytes of the font files the subsets are
 /// taken from).
@@ -52,6 +52,11 @@ impl Fonts {
             return f.clone();
         }
         let len = face.bytes.len();
+        if !(self.count < MAX_FONTS && self.bytes.saturating_add(len) <= MAX_FONT_BYTES) {
+            cadcraft_geom::limits::hit("io.pdf.fonts", || {
+                "fonts past 64 (or past 256 MB of font files) were not embedded in the PDF: their text is drawn as outlines, not as selectable text".into()
+            });
+        }
         let font = (self.count < MAX_FONTS && self.bytes.saturating_add(len) <= MAX_FONT_BYTES && subset::embedding(face) == Embedding::Allowed)
             .then(|| Font::new(face.bytes.clone().into(), face.index))
             .flatten();

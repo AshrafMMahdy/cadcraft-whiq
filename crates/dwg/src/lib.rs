@@ -119,7 +119,16 @@ mod native {
         }
         let mut notes = read_notes(&outcome.stats);
         let mut doc = outcome.document;
-        let orphans = guarded(AssertUnwindSafe(|| post_process(&mut doc))).map_err(|_| "the DWG post-processing failed on this file".to_string())?;
+        let (orphans, unmerged) =
+            guarded(AssertUnwindSafe(|| post_process(&mut doc))).map_err(|_| "the DWG post-processing failed on this file".to_string())?;
+        // (item 26 rule 5: the merge bound is said when it is hit)
+        if unmerged > 0 {
+            notes.push(format!(
+                "DWG: {unmerged} merged-cell range{} of the drawing's tables left unmerged: the tables' merges cover more than {} cells, the most this reader visits (a bound against damaged files)",
+                if unmerged == 1 { "" } else { "s" },
+                MAX_MERGE_CELLS
+            ));
+        }
         if orphans > 0 {
             let (s, were) = if orphans == 1 { ("", "was") } else { ("s", "were") };
             notes.push(format!("DWG: {orphans} DGN line style component{s} that no line style definition uses {were} left out"));
@@ -264,9 +273,9 @@ mod native {
     /// own merge groups (173, 175, 176), so without this the merges would be lost. Tables whose
     /// cells already carry merges are left alone. Each range's first cell gets the span; the
     /// cells it covers are marked merged with no span of their own, as CADCraft's DXF writer does.
-    fn table_merges(doc: &mut acadrust::CadDocument) {
-        // AGREED LIMIT (owner, 2026-11-28): MAX_MERGE_CELLS: usize = 1 << 24 — table merges past 16.7 M cells visited are left unmerged — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D16]
-        table_merges_within(doc, MAX_MERGE_CELLS);
+    fn table_merges(doc: &mut acadrust::CadDocument) -> usize {
+        // AGREED LIMIT (owner, 2026-11-28): MAX_MERGE_CELLS: usize = 1 << 24 — table merges past 16.7 M cells visited are left unmerged; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D16]
+        table_merges_counted(doc, MAX_MERGE_CELLS).1
     }
 
     /// The most table cells [`table_merges`] visits in one document: each range is capped, but
@@ -275,13 +284,13 @@ mod native {
 
     /// The fix-ups made to a document after the DWG read, returning how many orphaned DGN
     /// components were dropped. The document comes from a third-party reader and is hostile.
-    fn post_process(doc: &mut acadrust::CadDocument) -> usize {
+    fn post_process(doc: &mut acadrust::CadDocument) -> (usize, usize) {
         super::fail_in_test("post_process");
         current_style_names(doc);
-        table_merges(doc);
+        let unmerged = table_merges(doc);
         table_style_rows(doc, false);
         keep_sort_handles(doc);
-        drop_orphaned_dgn_components(doc)
+        (drop_orphaned_dgn_components(doc), unmerged)
     }
 
     /// Runs `f`, turning a panic into an error (the reader and writer are guarded the same way).
@@ -291,8 +300,15 @@ mod native {
 
     /// [`table_merges`] visiting at most `budget` cells in all; a range that would pass it is
     /// left unmerged. Returns the cells visited.
+    #[cfg(test)]
     fn table_merges_within(doc: &mut acadrust::CadDocument, budget: usize) -> usize {
+        table_merges_counted(doc, budget).0
+    }
+
+    /// [`table_merges_within`]'s cells used, and the ranges skipped because the budget ran out.
+    fn table_merges_counted(doc: &mut acadrust::CadDocument, budget: usize) -> (usize, usize) {
         let mut left = budget;
+        let mut skipped = 0;
         for e in doc.entities_mut() {
             let acadrust::entities::EntityType::Table(t) = e else { continue };
             if t.merged_ranges.is_empty() || t.rows.iter().flat_map(|r| &r.cells).any(|c| c.merge_width > 1 || c.merge_height > 1) {
@@ -301,7 +317,9 @@ mod native {
             let (rows, cols) = (t.rows.len(), t.columns.len());
             // A real table has at most one merge per cell; more ranges than that come from a
             // damaged file and would only make this rows × cols × ranges.
+            // AGREED LIMIT (owner, 2026-11-28): 65,536 merged ranges a table (and no more than its cells) — ranges past it are left unmerged, and said — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged file's ranges would make this rows × cols × ranges.
             let max_ranges = rows.saturating_mul(cols).min(1 << 16);
+            skipped += t.merged_ranges.len().saturating_sub(max_ranges);
             for r in t.merged_ranges.iter().take(max_ranges).cloned().collect::<Vec<_>>() {
                 // Clamp to the table: the ranges come from the file.
                 let (bottom, right) = (r.bottom_row.min(rows.saturating_sub(1)), r.right_col.min(cols.saturating_sub(1)));
@@ -310,6 +328,7 @@ mod native {
                 }
                 let area = (bottom - r.top_row + 1).saturating_mul(right - r.left_col + 1);
                 if area > left {
+                    skipped += 1;
                     continue;
                 }
                 left -= area;
@@ -324,7 +343,7 @@ mod native {
                 }
             }
         }
-        budget - left
+        (budget - left, skipped)
     }
 
     /// Draw-order tables (SORTENTSTABLE) keep the sort handles the file gave them. acadrust's DXF
@@ -605,13 +624,13 @@ mod native {
             doc.header.current_layer_handle = layer.handle;
         }
     }
-// AGREED LIMIT (owner, 2026-11-28): if dxf.len() > Limits::DEFAULT.max_dxf_bytes — saving or exporting a drawing whose DXF rendition is over 1 GiB as DWG fails, whatever `--max-memory-mb` allows — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D2]
 
     fn convert(dxf: &[u8], version: Option<acadrust::DxfVersion>) -> Result<Vec<u8>, String> {
         // Reject a pathologically large DXF before handing it to the third-party decoder, which
         // allocates tables and section buffers from the input's declared sizes and cannot be
         // interrupted once it starts (CWE-789). This bounds the large-input variant; the decoder
         // runs inside `catch_unwind` so a decode failure is reported rather than crashing.
+        // AGREED LIMIT (owner, 2026-11-28): if dxf.len() > Limits::DEFAULT.max_dxf_bytes — saving or exporting as DWG a drawing whose DXF rendition is over 1 GiB is refused in words — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D2]
         if dxf.len() > Limits::DEFAULT.max_dxf_bytes {
             return Err(format!(
                 "DXF: the input is {}, larger than the {} CADCraft converts to DWG",

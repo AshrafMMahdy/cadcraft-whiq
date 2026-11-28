@@ -33,7 +33,12 @@ pub(super) fn draw_jogged_radius(config: &DimConfig<'_>, g: &mut DimGeometry, te
         let u = if u == Vec2::ZERO || !u.is_finite() { Vec2::X } else { u };
         let n = u.perp();
         let h = (o - center).dot(n);
-        // AGREED LIMIT (owner, 2026-11-28): jog_angle.clamp(5.0, 90.0), else 45.0 — — — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D46]
+        // AGREED LIMIT (owner, 2026-11-28): jog_angle.clamp(5.0, 90.0), else 45.0 — a jog angle (DIMJOGANG) outside 5–90° is drawn at the nearest of them, 45° when it is not a number; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D46]
+        if !(st.jog_angle.is_finite() && (5.0..=90.0).contains(&st.jog_angle)) {
+            cadcraft_geom::limits::hit("render.dim.jog", || {
+                "jogged radius dimensions with a jog angle outside AutoCAD's 5–90° (DIMJOGANG) were drawn at the nearest of them, or 45° when the angle is not a number".into()
+            });
+        }
         let ang = if st.jog_angle.is_finite() { st.jog_angle.clamp(5.0, 90.0) } else { 45.0 }.to_radians();
         let run = h.abs() / ang.tan().max(1e-6);
         let tj = (jp - center).dot(u).clamp(0.0, r);

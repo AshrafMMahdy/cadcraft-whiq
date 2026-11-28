@@ -56,7 +56,7 @@ pub const PROFILE_VARS: &[&str] = &[
 ];
 
 /// The most profile entries [`restore`] reads (a saved profile is untrusted input).
-// AGREED LIMIT (owner, 2026-11-28): profile entries 256 (take); devices 1000 (take); select history 1000; MAX_THICKNESS = 1e12; OVERKILL DEFAULT_TOL = 1e-6, MAX_TOL = 1e6; generated points MAX_GEN = 20_000; trim reach FAR = 1e8 — — — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E42]
+// AGREED LIMIT (owner, 2026-11-28): profile entries 256 (take); devices 1000 (take); select history 1000; MAX_THICKNESS = 1e12; OVERKILL DEFAULT_TOL = 1e-6, MAX_TOL = 1e6; generated points MAX_GEN = 20_000; trim reach FAR = 1e8 — the bounds and defaults of these edit commands — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E42]
 const MAX_ENTRIES: usize = 256;
 
 pub fn specs() -> Vec<CommandSpec> {

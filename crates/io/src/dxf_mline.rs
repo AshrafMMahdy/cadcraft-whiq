@@ -68,6 +68,7 @@ pub(crate) fn read_entity(tags: &[Tag]) -> MLine {
             11 => {
                 in_params = false;
                 if verts.len() >= MAX_MLINE_VERTICES {
+                    cadcraft_geom::limits::left_out("io.mline.vertices", "vertices of one MLINE", MAX_MLINE_VERTICES);
                     break;
                 }
                 verts.push(RawVertex { p: Vec3::new(finite(v), 0.0, 0.0), ..RawVertex::default() });
@@ -93,14 +94,19 @@ pub(crate) fn read_entity(tags: &[Tag]) -> MLine {
                     r.params.push(Vec::new());
                     in_params = true;
                 } else {
+                    if verts.last().is_some() {
+                        cadcraft_geom::limits::left_out("io.mline.elements", "elements of one MLINE", MAX_MLINE_ELEMENTS);
+                    }
                     in_params = false;
                 }
             }
             41 if in_params => {
-                if let Some(list) = verts.last_mut().and_then(|r| r.params.last_mut())
-                    && list.len() < MAX_PARAMS
-                {
-                    list.push(finite(v));
+                if let Some(list) = verts.last_mut().and_then(|r| r.params.last_mut()) {
+                    if list.len() < MAX_PARAMS {
+                        list.push(finite(v));
+                    } else {
+                        cadcraft_geom::limits::left_out("io.mline.params", "break parameters of one MLINE element", MAX_PARAMS);
+                    }
                 }
             }
             _ => {}
@@ -131,6 +137,9 @@ pub(crate) fn read_entity(tags: &[Tag]) -> MLine {
             let mut cuts = Vec::new();
             for (e, list) in r.params.iter().enumerate() {
                 cuts.extend(gaps(list).into_iter().map(|(start, end)| MLineCut { element: e, start, end }));
+            }
+            if cuts.len() > MAX_MLINE_CUTS {
+                cadcraft_geom::limits::left_out("io.mline.cuts", "breaks at one MLINE vertex", MAX_MLINE_CUTS);
             }
             cuts.truncate(MAX_MLINE_CUTS);
             MLineVertex { p: r.p, cuts }
@@ -292,6 +301,7 @@ fn read_style(tags: &[Tag]) -> Option<MLineStyle> {
             51 => st.start_caps.angle = t.f64().to_radians(),
             52 => st.end_caps.angle = t.f64().to_radians(),
             49 if st.elements.len() < MAX_MLINE_ELEMENTS => st.elements.push(MLineElement { offset: finite(t.f64()), ..MLineElement::default() }),
+            49 => cadcraft_geom::limits::left_out("io.mline.style_elements", "elements of one MLINE style", MAX_MLINE_ELEMENTS),
             62 => {
                 let c = Color::from_aci(i16::try_from(t.i64()).unwrap_or(256));
                 match st.elements.last_mut() {
@@ -337,6 +347,9 @@ pub(crate) fn resolve(secs: &[SectionRef<'_>], d: &mut Drawing) {
     let mut styles: Vec<MLineStyle> = Vec::new();
     for s in secs.iter().filter(|s| s.name == "OBJECTS") {
         each_record(s.tags, |kind, tags| {
+            if kind == "MLINESTYLE" && styles.len() >= MAX_STYLES {
+                cadcraft_geom::limits::left_out("io.mline.styles", "MLINE styles of the file", MAX_STYLES);
+            }
             if kind == "MLINESTYLE"
                 && styles.len() < MAX_STYLES
                 && let Some(st) = read_style(tags)

@@ -38,7 +38,7 @@ fn port_of(addr: &str) -> Option<u16> {
 }
 
 /// How long a launched app has to open its control port.
-// AGREED LIMIT (owner, 2026-11-28): LAUNCH_WAIT: Duration = Duration::from_secs(30) — `--launch` waits 30 s for the app — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [F1]
+// AGREED LIMIT (owner, 2026-11-28): LAUNCH_WAIT: Duration = Duration::from_secs(30) — --launch waits 30 s for the app — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [F1]
 const LAUNCH_WAIT: Duration = Duration::from_secs(30);
 
 /// Longest reply line in bytes the client will buffer. It matches the control server's request
@@ -400,7 +400,7 @@ impl Backend for Headless {
             }
             "drawing.inspect" | "document.inspect" => s.execute("drawing.inspect", &p).map_err(|e| e.to_string()),
             "ui.render" => {
-                // AGREED LIMIT (owner, 2026-11-28): render width … unwrap_or(1600.0).clamp(16.0, 8192.0), height … unwrap_or(1000.0), fit … unwrap_or(true) — — — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [F5]
+                // AGREED LIMIT (owner, 2026-11-28): render width 1,600 and height 1,000 px by default, each held to 16–8,192, fitted by default — the picture `ui.render` draws for the desktop app's backend — why: item 26 rule 8, "the clone's desktop - agreed" (the desktop app) — arbitrary by agreement. [F5]
                 let w = p.get("width").and_then(Value::as_f64).unwrap_or(1600.0).clamp(16.0, 8192.0) as u32;
                 let h = p.get("height").and_then(Value::as_f64).unwrap_or(1000.0).clamp(16.0, 8192.0) as u32;
                 let st = s.state().map_err(|e| e.to_string())?;

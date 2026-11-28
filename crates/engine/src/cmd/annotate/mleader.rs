@@ -101,7 +101,7 @@ enum LeaderOpt {
 }
 
 /// Upper bound for MLEADER Maxpoints.
-// AGREED LIMIT (owner, 2026-11-28): MAX_LEADER_POINTS = 64; .clamp(2, MAX_LEADER_POINTS) — MLEADER max points clamped (JSON) or refused (typed) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E12]
+// AGREED LIMIT (owner, 2026-11-28): MAX_LEADER_POINTS = 64; .clamp(2, MAX_LEADER_POINTS) — MLEADER: the typed MaxPoints option is refused outside 2–64; the value kept from the last use is held to it — why: item 26 rule 6, "Necessary limits - agreed" — necessary because AutoCAD's own MaxPoints range. [E12]
 const MAX_LEADER_POINTS: usize = 64;
 
 pub(super) struct MLeaderM {

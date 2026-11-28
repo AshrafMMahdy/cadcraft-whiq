@@ -36,9 +36,23 @@ pub(crate) const HANDSEED_KEY: &str = "CADCRAFT_HANDSEED";
 /// Named-object-dictionary key of the XRECORD holding the current multileader style.
 pub(crate) const MLEADER_STYLE_KEY: &str = "CADCRAFT_MLEADERSTYLE";
 /// Most plot style tables and plot style names read from a file.
-// AGREED LIMIT (owner, 2026-11-28): plot style tables 1000, names 100_000, xdata items 4096, payload 64 << 20, constraints 1_000_000, layer states 100_000, annotative objects 1_000_000 — CADCraft's own extension data past these is not read — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D9]
+// AGREED LIMIT (owner, 2026-11-28): plot style tables 1000, names 100_000, xdata items 4096, payload 64 << 20, constraints 1_000_000, layer states 100_000, annotative objects 1_000_000 — CADCraft's own extension data past these is not read; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D9]
 pub(crate) const MAX_PLOT_STYLE_TABLES: usize = 1000;
 pub(crate) const MAX_PLOT_STYLE_NAMES: usize = 100_000;
+
+/// A CADCraft extension record over [`MAX_PAYLOAD`] is not read, and said (item 26 rule 5).
+fn payload_hit() {
+    cadcraft_geom::limits::hit("io.ext.payload", || {
+        format!("CADCraft's own extension records (layer states, plot styles, constraints, annotative scaling) over {} MB were not read (a bound against damaged files)", MAX_PAYLOAD >> 20)
+    });
+}
+
+/// Items past [`MAX_XDATA_ITEMS`] in one object's CADCraft extended data are not read, and said (item 26 rule 5).
+fn xdata_items_hit(list: &[Tag], max: usize) {
+    if list.len() > max {
+        cadcraft_geom::limits::left_out("io.ext.xdata_items", "items of one object's CADCraft extended data", max);
+    }
+}
 
 /// Caps for hostile input.
 pub(crate) const MAX_XDATA_ITEMS: usize = 4096;
@@ -408,6 +422,7 @@ fn read_dimvar_list(
     ltypes: &HashMap<String, String>,
 ) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
+    xdata_items_hit(list, MAX_XDATA_ITEMS * 2);
     let mut it = list.iter().take(MAX_XDATA_ITEMS * 2);
     while let Some(t) = it.next() {
         if t.code != 1070 {
@@ -491,6 +506,9 @@ pub(crate) fn marks_xdata(m: &cadcraft_doc::DimMarks) -> Vec<Tag> {
         pt(&mut v, j.center);
         pt(&mut v, j.jog);
     }
+    if m.breaks.len() > MAX_XDATA_ITEMS / 8 {
+        cadcraft_geom::limits::left_out("io.ext.breaks", "dimension breaks of one dimension written to the file", MAX_XDATA_ITEMS / 8);
+    }
     for b in m.breaks.iter().take(MAX_XDATA_ITEMS / 8) {
         v.push(Tag::s(1000, "BREAK"));
         pt(&mut v, b.at);
@@ -512,6 +530,7 @@ pub(crate) fn marks_xdata(m: &cadcraft_doc::DimMarks) -> Vec<Tag> {
 /// items are skipped.
 pub(crate) fn read_marks(tags: &[Tag]) -> cadcraft_doc::DimMarks {
     let list = xdata_list(xdata(tags, APP), "MARKS");
+    xdata_items_hit(list, MAX_XDATA_ITEMS);
     let list = list.get(..list.len().min(MAX_XDATA_ITEMS)).unwrap_or(&[]);
     let mut m = cadcraft_doc::DimMarks::default();
     let num = |i: usize, code: i32| list.get(i).filter(|t| t.code == code).map(Tag::f64).filter(|x| x.is_finite());
@@ -565,6 +584,7 @@ pub(crate) fn frozen_xdata(layers: &[String]) -> Vec<Tag> {
 /// The frozen layer names written by [`frozen_xdata`]; empty for files from other writers.
 pub(crate) fn read_frozen(tags: &[Tag]) -> Vec<String> {
     let list = xdata_list(xdata(tags, APP), "VPFROZEN");
+    xdata_items_hit(list, MAX_XDATA_ITEMS);
     list.iter().take(MAX_XDATA_ITEMS).filter(|t| t.code == 1000).map(Tag::str).collect()
 }
 
@@ -583,6 +603,7 @@ pub(crate) fn layer_colors_xdata(colors: &[(String, Color)]) -> Vec<Tag> {
 /// The overrides written by [`layer_colors_xdata`]; empty for files from other writers, bad pairs are skipped.
 pub(crate) fn read_layer_colors(tags: &[Tag]) -> Vec<(String, Color)> {
     let list = xdata_list(xdata(tags, APP), "VPCOLORS");
+    xdata_items_hit(list, MAX_XDATA_ITEMS * 2);
     let names: Vec<String> = list.iter().take(MAX_XDATA_ITEMS * 2).filter(|t| t.code == 1000).map(Tag::str).collect();
     names.as_chunks::<2>().0.iter().filter_map(|[name, color]| Some((name.clone(), Color::parse(color)?))).collect()
 }
@@ -596,6 +617,7 @@ pub(crate) fn read_assoc(tags: &[Tag]) -> Vec<DimAssoc> {
     let mut i = 0;
     while let Some(t) = list.get(i) {
         if out.len() >= MAX_XDATA_ITEMS {
+            cadcraft_geom::limits::left_out("io.ext.assoc", "associativity links of one dimension", MAX_XDATA_ITEMS);
             break;
         }
         i += 1;
@@ -706,6 +728,7 @@ pub(crate) fn array_xdata(p: &ArrayParams) -> Vec<Tag> {
 pub(crate) fn read_array(tags: &[Tag]) -> Option<ArrayParams> {
     let list = xdata_list(xdata(tags, APP), "ARRAY");
     let mut text = String::new();
+    xdata_items_hit(list, MAX_XDATA_ITEMS);
     for t in list.iter().take(MAX_XDATA_ITEMS).filter(|t| t.code == 1000) {
         text.push_str(&t.str());
     }
@@ -734,9 +757,13 @@ pub(crate) fn layer_state_chunks(states: &[LayerState]) -> Option<Vec<String>> {
 /// Parse the layer states XRECORD text; `None` when it is not a payload we understand.
 pub(crate) fn parse_layer_states(text: &str) -> Option<Vec<LayerState>> {
     if text.len() > MAX_PAYLOAD {
+        payload_hit();
         return None;
     }
     let p: LayerStatesPayload = serde_json::from_str(text).ok()?;
+    if p.states.len() > MAX_LAYER_STATES {
+        cadcraft_geom::limits::hit("io.ext.layer_states", || format!("all the drawing's saved layer states: they are more than the {}, the most read: they were not read (a bound against damaged files)", cadcraft_geom::limits::thousands(MAX_LAYER_STATES)));
+    }
     if p.version != 1 || p.states.len() > MAX_LAYER_STATES {
         return None;
     }
@@ -764,9 +791,13 @@ pub(crate) fn plot_style_chunks(tables: &[PlotStyleTable]) -> Option<Vec<String>
 /// payload we understand.
 pub(crate) fn parse_plot_styles(text: &str) -> Option<Vec<PlotStyleTable>> {
     if text.len() > MAX_PAYLOAD {
+        payload_hit();
         return None;
     }
     let p: PlotStylesPayload = serde_json::from_str(text).ok()?;
+    if p.tables.len() > MAX_PLOT_STYLE_TABLES {
+        cadcraft_geom::limits::hit("io.ext.plot_styles", || format!("all the drawing's plot style tables: they are more than the {}, the most read: they were not read (a bound against damaged files)", cadcraft_geom::limits::thousands(MAX_PLOT_STYLE_TABLES)));
+    }
     if p.version != 1 || p.tables.len() > MAX_PLOT_STYLE_TABLES {
         return None;
     }
@@ -822,9 +853,13 @@ pub(crate) fn anno_chunks(d: &cadcraft_doc::Drawing) -> Option<Vec<String>> {
 /// Parse the annotative scaling XRECORD text; `None` when it is not a payload we understand.
 pub(crate) fn parse_anno(text: &str) -> Option<AnnoPayload> {
     if text.len() > MAX_PAYLOAD {
+        payload_hit();
         return None;
     }
     let p: AnnoPayload = serde_json::from_str(text).ok()?;
+    if p.objects.len() > MAX_ANNO_OBJECTS || p.blocks.len() > MAX_ANNO_OBJECTS {
+        cadcraft_geom::limits::hit("io.ext.anno", || format!("all the drawing's annotative scaling: its objects are more than the {}, the most read: they were not read (a bound against damaged files)", cadcraft_geom::limits::thousands(MAX_ANNO_OBJECTS)));
+    }
     (p.version == 1 && p.objects.len() <= MAX_ANNO_OBJECTS && p.blocks.len() <= MAX_ANNO_OBJECTS).then_some(p)
 }
 
@@ -873,9 +908,13 @@ pub(crate) fn read_scale(tags: &[Tag]) -> Option<cadcraft_doc::AnnoScale> {
 /// Parse the constraint XRECORD text; `None` when it is not a payload we understand.
 pub(crate) fn parse_constraints(text: &str) -> Option<(Vec<Constraint>, Parametric)> {
     if text.len() > MAX_PAYLOAD {
+        payload_hit();
         return None;
     }
     let p: Payload = serde_json::from_str(text).ok()?;
+    if p.constraints.len() > MAX_CONSTRAINTS {
+        cadcraft_geom::limits::hit("io.ext.constraints", || format!("all the drawing's constraints: they are more than the {}, the most read: they were not read (a bound against damaged files)", cadcraft_geom::limits::thousands(MAX_CONSTRAINTS)));
+    }
     if p.version != 1 || p.constraints.len() > MAX_CONSTRAINTS {
         return None;
     }

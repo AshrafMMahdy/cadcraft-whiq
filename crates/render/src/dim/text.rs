@@ -92,7 +92,7 @@ pub(super) fn apply_override(base: &str, d: &Dimension) -> String {
 /// Largest dimension text produced by substituting the measurement into style/override text. Two
 /// modest strings can otherwise expand into gigabytes when the template holds many `<>` markers
 /// (CWE-789); past this the output is truncated rather than allocated unbounded.
-// AGREED LIMIT (owner, 2026-11-28): MAX_DIM_TEXT = 64 * 1024 — a dimension text expanding past 64 KiB is cut — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D26]
+// AGREED LIMIT (owner, 2026-11-28): MAX_DIM_TEXT = 64 * 1024 — a dimension text expanding past 64 KiB is cut; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D26]
 const MAX_DIM_TEXT: usize = 64 * 1024;
 
 /// Replace every `<>` in `template` with `value`, with the expanded length checked against
@@ -115,6 +115,9 @@ fn bounded_replace(template: &str, value: &str) -> String {
 /// Return false if any input text had to be truncated.
 fn append_dim_text(out: &mut String, text: &str) -> bool {
     let mut end = text.len().min(MAX_DIM_TEXT.saturating_sub(out.len()));
+    if end < text.len() {
+        cadcraft_geom::limits::hit("render.dim.text", || "dimension texts expanding past 64 KiB were cut there (a bound against damaged files)".into());
+    }
     while !text.is_char_boundary(end) {
         end -= 1;
     }

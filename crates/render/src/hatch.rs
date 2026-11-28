@@ -64,7 +64,7 @@ pub(super) fn draw(b: &mut Builder, ctx: &Ctx, e: &Entity, h: &Hatch, rgb: Ink, 
 
 /// Upper bound on loop count × vertex count for island detection (the nesting test compares
 /// every loop with every other); past it all loops are kept (odd parity).
-// AGREED LIMIT (owner, 2026-11-28): MAX_ISLAND_WORK = 20_000_000 ("past it all loops are kept (odd parity)") — a hatch with loops × vertices over 20 M is filled without island detection (holes may fill) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D27]
+// AGREED LIMIT (owner, 2026-11-28): MAX_ISLAND_WORK = 20_000_000 ("past it all loops are kept (odd parity)") — a hatch with loops × vertices over 20 M is filled without island detection (holes may fill); said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D27]
 const MAX_ISLAND_WORK: usize = 20_000_000;
 
 /// True when two polygons have the same vertices (ignoring cyclic shift and winding order).
@@ -106,6 +106,9 @@ fn dedup_polygons(loops: &mut Vec<Vec<Vec2>>) {
                 None => {
                     // Out of budget: keep `l` without further comparison.
                     budget = 0;
+                    cadcraft_geom::limits::hit("render.hatch.dedup", || {
+                        "hatches with very many boundary loops were drawn without removing their duplicate loops (a work bound of 50,000,000 comparisons): a loop given twice may show as a hole".into()
+                    });
                     break;
                 }
             }
@@ -122,7 +125,7 @@ fn dedup_polygons(loops: &mut Vec<Vec<Vec2>>) {
 }
 
 /// Vertex comparisons `dedup_polygons` may perform before it stops deduplicating.
-// AGREED LIMIT (owner, 2026-11-28): MAX_DEDUP_COMPARISONS = 50_000_000 — duplicate loops past this are not removed — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D28]
+// AGREED LIMIT (owner, 2026-11-28): MAX_DEDUP_COMPARISONS = 50_000_000 — duplicate loops past this are not removed; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D28]
 const MAX_DEDUP_COMPARISONS: u64 = 50_000_000;
 
 /// The tessellated boundary loops that take part in the fill under the hatch's island
@@ -139,6 +142,9 @@ pub fn fill_loops(h: &Hatch, tol: f64) -> Vec<Vec<Vec2>> {
     };
     let verts: usize = loops.iter().map(Vec::len).sum();
     if loops.len().saturating_mul(verts) > MAX_ISLAND_WORK {
+        cadcraft_geom::limits::hit("render.hatch.islands", || {
+            "hatches whose loops × vertices exceed 20,000,000 were filled without island detection (a work bound): every loop is kept, by odd parity, so a nested island may fill".into()
+        });
         return loops;
     }
     let depth = |i: usize, l: &[Vec2]| {
@@ -289,21 +295,28 @@ impl Field {
     }
 }
 
+/// A hatch stopped at [`MAX_RUNS`] dash runs or its work budget is said (item 26 rule 5).
+fn runs_hit() {
+    cadcraft_geom::limits::hit("render.hatch.runs", || {
+        "hatches whose pattern needs more than 1,000,000 dash runs (AutoCAD's HPMAXLINES), 100,000 dashes on one line or 50,000,000 steps of work were drawn only up to there: the rest of the pattern is missing".into()
+    });
+}
+
 /// Upper bound on the line families drawn from a pattern definition read from a file.
-// AGREED LIMIT (owner, 2026-11-28): MAX_PATTERN_LINES = 1024 — pattern line families past 1,024 not drawn — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D30]
+// AGREED LIMIT (owner, 2026-11-28): MAX_PATTERN_LINES = 1024 — pattern line families past 1,024 not drawn; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D30]
 const MAX_PATTERN_LINES: usize = 1024;
 /// Upper bound on the runs of one hatch (AutoCAD's HPMAXLINES default), checked as runs are made
 /// (a hostile or mis-scaled pattern can't exhaust memory). A view-limited build makes at most the
 /// runs of a full build, so it never leaves out runs that a full build draws.
-// AGREED LIMIT (owner, 2026-11-28): MAX_RUNS = 1_000_000 ("AutoCAD's HPMAXLINES default"); guard > 100_000 — a hatch stops drawing at 1 M dash runs (the rest of the pattern missing) — why: item 26 rule 6, "Necessary limits - agreed" — necessary because AutoCAD's default), value from the reference program |. [D31]
+// AGREED LIMIT (owner, 2026-11-28): MAX_RUNS = 1_000_000 ("AutoCAD's HPMAXLINES default"); guard > 100_000 — a hatch stops drawing at 1 M dash runs (the rest of the pattern missing); said in the answer's warnings when it is hit — why: item 26 rule 6, "Necessary limits - agreed" — necessary because 1,000,000 is AutoCAD's own HPMAXLINES default. [D31]
 const MAX_RUNS: usize = 1_000_000;
 /// Shared budget on dash-processing steps across all of a hatch's families and spans, counted
 /// independently of emitted geometry so gap-only patterns cannot spin without bound (CWE-400).
-// AGREED LIMIT (owner, 2026-11-28): MAX_HATCH_WORK = 50_000_000 — dash work budget per hatch — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D32]
+// AGREED LIMIT (owner, 2026-11-28): MAX_HATCH_WORK = 50_000_000 — dash work budget per hatch; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D32]
 const MAX_HATCH_WORK: u64 = 50_000_000;
 /// Upper bound on the lines one family sweeps over the whole hatch; past it the family is left
 /// out (a full-detail build of a pattern far too fine for its area).
-// AGREED LIMIT (owner, 2026-11-28): MAX_FAMILY_LINES = 20_000; MAX_VIEW_FAMILY_LINES = 100_000 — a pattern family needing more lines over the hatch (20,000 whole, 100,000 in a view) is LEFT OUT entirely — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D33]
+// AGREED LIMIT (owner, 2026-11-28): MAX_FAMILY_LINES = 20_000; MAX_VIEW_FAMILY_LINES = 100_000 — a pattern family needing more lines over the hatch (20,000 whole, 100,000 in a view) is LEFT OUT entirely; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D33]
 const MAX_FAMILY_LINES: i64 = 20_000;
 /// The same bound when the sweep is limited to a view: the count then follows the view's size
 /// on screen, and lines closer than a pixel already read as solid, so only very large displays
@@ -322,6 +335,9 @@ fn lines_of(d: &Drawing, h: &Hatch) -> Vec<PatternLine> {
     if h.pattern_lines.is_empty() {
         pattern_for(d, &h.pattern).or_else(|| pattern_for(d, "ANSI31")).map(|p| p.lines).unwrap_or_default()
     } else {
+        if h.pattern_lines.len() > MAX_PATTERN_LINES {
+            cadcraft_geom::limits::left_out("render.hatch.pattern_lines", "pattern line families of one hatch (not drawn)", MAX_PATTERN_LINES);
+        }
         h.pattern_lines.iter().take(MAX_PATTERN_LINES).cloned().collect()
     }
 }
@@ -412,6 +428,9 @@ pub(crate) fn pattern_lines_until(
         }
         let dashes: Vec<f64> = fam.dashes.iter().map(|d| d * scale).collect();
         Family { origin, ang, delta, spacing, dashes: &dashes }.sweep(loops, px, view, cancel, &mut out, &mut work);
+        if out.len() >= MAX_RUNS || work == 0 {
+            runs_hit();
+        }
         if out.len() >= MAX_RUNS || work == 0 || is_set(cancel) {
             break;
         }
@@ -506,6 +525,13 @@ impl Family<'_> {
         let k1 = (hi.y / self.spacing).ceil() as i64;
         let max_lines = if view.is_some() { MAX_VIEW_FAMILY_LINES } else { MAX_FAMILY_LINES };
         if k1.saturating_sub(k0) > max_lines {
+            cadcraft_geom::limits::hit("render.hatch.family", || {
+                format!(
+                    "hatch pattern families that need more than {} lines over their hatch ({} in a zoomed view) were left out: a fine pattern on a large area does not show (a work bound; HPSCALE larger, or a zoomed view, shows it)",
+                    cadcraft_geom::limits::thousands(usize::try_from(MAX_FAMILY_LINES).unwrap_or(usize::MAX)),
+                    cadcraft_geom::limits::thousands(usize::try_from(MAX_VIEW_FAMILY_LINES).unwrap_or(usize::MAX))
+                )
+            });
             return;
         }
         let pat_len: f64 = self.dashes.iter().map(|d| d.abs()).sum();
@@ -548,6 +574,7 @@ impl Family<'_> {
                 guard += 1;
                 *work = work.saturating_sub(1);
                 if guard > 100_000 || out.len() >= MAX_RUNS || *work == 0 {
+                    runs_hit();
                     break 'outer;
                 }
                 let len = d.abs();

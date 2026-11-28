@@ -70,17 +70,17 @@ pub fn definitions() -> Vec<Value> {
                 "unit_override": {"type": "string", "description": "takeoff: the unit label when $INSUNITS is missing or wrong (relabels only; nothing is converted)"},
                 "space": space, "layer": {"type": ["string", "array"]}, "window": window, "contains": {"type": "string"},
                 "match": {"type": "string", "enum": ["contains", "exact"]}, "type": {"type": ["string", "array"], "description": "Entity or text types (Line, Polyline, Text, MText, Attribute, Block Reference, Dimension…)"},
-                "expand_blocks": {"type": "boolean", "description": "Read inside block references (default true)"}, "geometry": {"type": "boolean"},
+                "expand_blocks": {"type": "boolean", "description": "Read inside block references (default true; section entities reads inside them only when `type` is given too)"}, "geometry": {"type": "boolean"},
                 "anonymous": {"type": "boolean", "description": "blocks: list anonymous (*U, *D) blocks too"},
                 "limit": {"type": "integer", "minimum": 1}, "format": {"type": "string", "enum": ["json", "markdown"]}}},
             "annotations": ro, "_meta": {"whiq/files": {"read": ["path"], "opens": true}}}),
         json!({"name": "search_drawing", "description": "Find text in a drawing like a CAD viewer's Find: TEXT/MTEXT/multileader/table text, attribute values and tags, dimension texts, block reference names, block, layer and layout names. Each hit names the entity handle, kind, layer, space (Model or layout) and position, and the block it is inside.",
             "inputSchema": {"type": "object", "properties": {"document": doc, "path": {"type": "string"}, "query": {"type": "string"}, "match": {"type": "string", "enum": ["contains", "exact"]},
                 "kinds": {"type": ["string", "array"], "description": "Any of text, attribute, tag, dimension, block_reference, block, layer, layout (default all)"},
-                "space": space, "layer": {"type": ["string", "array"]}, "window": window, "expand_blocks": {"type": "boolean"}, "limit": {"type": "integer", "minimum": 1}, "format": {"type": "string", "enum": ["json", "markdown"]}},
+                "space": space, "layer": {"type": ["string", "array"]}, "window": window, "expand_blocks": {"type": "boolean"}, "limit": {"type": "integer", "minimum": 1, "description": "Hits a page (default 500)"}, "format": {"type": "string", "enum": ["json", "markdown"]}},
                 "required": ["query"]},
             "annotations": ro, "_meta": {"whiq/files": {"read": ["path"], "opens": true}}}),
-        json!({"name": "render_preview", "description": "The Preview renderer: vector SVG of model space, a layout (space: name) or a layout viewport's model view (viewport: handle) — the extents or a window, split into tiles for big drawings (tiles: {cols, rows}; tile: [col, row] for one), layers switched with layers_off / layers_on / only_layers. Each primitive's layer is in <g data-layer> so a viewer can hide layers too. format: png gives a picture (an image block) for a visual check. Answers tiles while they fit the answer (continue_from for the rest; never cut inside a tile); output writes them to files instead; path opens a drawing first. One picture draws at most 2,000,000 block pieces (every copy of a block and every object in it, nested blocks counted). A picture that would need more is NOT made: no picture comes back and no file is written (a file already at the output path is left as it is). The answer is a refusal (code too_large) saying how many block pieces the picture needs (blocks_expanded_total), the limit (blocks_expanded_limit) and the ways to a complete picture that leave the drawing as it is, each with what it leaves and whether that fits one picture: layers_that_reduce (the layer the block references are on switched off, with layers_off / only_layers; reference_layers lists them), heaviest_blocks (the heaviest blocks by name, the biggest saving first, each with what is left if that block is drawn as outline boxes, listed down to the point where drawing all of them as boxes fits, and heaviest_blocks_all_boxed; when even every block as boxes does not fit, all of them are listed and it says so), windows or tiles where they help, and largest_object when one object alone needs more than the limit (windows cannot split it: only layers or boxes reduce it, and boxes do not apply to a dimension). Every figure is worked out before anything is drawn. Each entry of layers_that_reduce and heaviest_blocks has saves (what the count falls by; the words \"more than can be counted\" when it overflows) and, when the count is a number, blocks_expanded_total_if_off / blocks_expanded_total_if_boxed and fits_one_picture; a saturated total still lists the blocks that save (the ones that overflow first) so the way out is visible; left_cannot_be_counted: true marks an entry whose remainder is past what can be worked out, and a way that leaves 0 is an empty picture, never said to fit. The whole refusal, measured as it is answered, is kept within the answer budget (the answer rule: 131,072 characters) as far as the fixed text and one entry of each list allow: the lists are shown as many as fit, the heaviest first: layers_that_reduce_more / heaviest_blocks_more say how many more there are; draw the listed blocks as boxes and call again to list the next ones. With tiles each tile is its own picture: the tiles that fit are drawn (and written with output) and a tile over the limit has picture_made: false and its own refusal in refused; with only one picture asked for, the refusal is the call's error. A picture under the limit is drawn whole and says blocks_expanded_total. blocks_as_boxes: a LIST of block names (a string is refused; names as read_drawing section \"blocks\" lists them, any case; a name that is not a block of the drawing is refused) draws every reference to a named block, at any nesting depth, as ONE outline of its extents (the block's extents under the reference's transform: a rotated reference gives a rotated rectangle; an array of references, a MINSERT, is one outline of the whole array) on the reference's own layer and colour instead of everything the reference draws (its contents AND its attribute texts are not drawn), and counts one block piece; the answer names blocks_drawn_as_boxes (each block and outlines_drawn, how many outlines were drawn: a block with nothing visible in it draws none) with a note on what the outline covers (layers that are off or frozen in the drawing are left out; layers frozen only in one layout viewport, or marked do-not-plot in a PDF, are not subtracted, so there the outline can be larger than what the block would draw, never smaller). The drawing itself is never changed. Field types: blocks_expanded_total, largest_object.blocks_expanded_total, layers_that_reduce[].blocks_expanded_total_if_off and heaviest_blocks[].blocks_expanded_total_if_boxed (and heaviest_blocks_all_boxed.blocks_expanded_total) are each a JSON number up to 2^53, a decimal string above 2^53 (JSON clients lose precision there), or the words \"more than can be counted (nested references multiply past 1.8e19)\" when the count overflows (then no number of windows is given); blocks_expanded_limit is the limit (a number). A window or a tile is a picture of its own that expands only the objects reaching it, so a drawing with more block content than that comes whole as tiles (tiles with output, one file each), as layer passes (layers_off / only_layers: the layer the block references are on, not the layers of their contents) or with its heaviest blocks drawn as boxes. One object (a MINSERT, a block holding a whole plan) that alone needs more than the limit is expanded whole in every window touching it. Reading, search, measuring and extents never make a picture and are not limited. A layout is built whole, so draw the model space its viewports show (viewport: handle) in tiles instead. A block array (MINSERT) is drawn with at most 10,000 columns and 10,000 rows: an answer says arrays_clamped when one was drawn short.",
+        json!({"name": "render_preview", "description": "The Preview renderer: vector SVG of model space, a layout (space: name) or a layout viewport's model view (viewport: handle) — the extents or a window, split into tiles for big drawings (tiles: {cols, rows}; tile: [col, row] for one), layers switched with layers_off / layers_on / only_layers. Each primitive's layer is in <g data-layer> so a viewer can hide layers too. format: png gives a picture (an image block) for a visual check. Answers tiles while they fit the answer (continue_from for the rest); a tile larger than one answer is cut by structure, the whole tile in the file result_truncated names (smaller tiles or a window give whole ones); output writes them to files instead; path opens a drawing first. One picture draws at most 2,000,000 block pieces (every copy of a block and every object in it, nested blocks counted). A picture that would need more is NOT made: no picture comes back and no file is written (a file already at the output path is left as it is). The answer is a refusal (code too_large) saying how many block pieces the picture needs (blocks_expanded_total), the limit (blocks_expanded_limit) and the ways to a complete picture that leave the drawing as it is, each with what it leaves and whether that fits one picture: layers_that_reduce (the layer the block references are on switched off, with layers_off / only_layers; reference_layers lists them), heaviest_blocks (the heaviest blocks by name, the biggest saving first, each with what is left if that block is drawn as outline boxes, listed down to the point where drawing all of them as boxes fits, and heaviest_blocks_all_boxed; when even every block as boxes does not fit, all of them are listed and it says so), windows or tiles where they help, and largest_object when one object alone needs more than the limit (windows cannot split it: only layers or boxes reduce it, and boxes do not apply to a dimension). Every figure is worked out before anything is drawn. Each entry of layers_that_reduce and heaviest_blocks has saves (what the count falls by; the words \"more than can be counted\" when it overflows) and, when the count is a number, blocks_expanded_total_if_off / blocks_expanded_total_if_boxed and fits_one_picture; a saturated total still lists the blocks that save (the ones that overflow first) so the way out is visible; left_cannot_be_counted: true marks an entry whose remainder is past what can be worked out, and a way that leaves 0 is an empty picture, never said to fit. The whole refusal, measured as it is answered, is kept within the answer budget (the answer rule: 131,072 characters) as far as the fixed text and one entry of each list allow: the lists are shown as many as fit, the heaviest first: layers_that_reduce_more / heaviest_blocks_more say how many more there are; draw the listed blocks as boxes and call again to list the next ones. With tiles each tile is its own picture: the tiles that fit are drawn (and written with output) and a tile over the limit has picture_made: false and its own refusal in refused; with only one picture asked for, the refusal is the call's error. A picture under the limit is drawn whole and says blocks_expanded_total. blocks_as_boxes: a LIST of block names (a string is refused; names as read_drawing section \"blocks\" lists them, any case; a name that is not a block of the drawing is refused) draws every reference to a named block, at any nesting depth, as ONE outline of its extents (the block's extents under the reference's transform: a rotated reference gives a rotated rectangle; an array of references, a MINSERT, is one outline of the whole array) on the reference's own layer and colour instead of everything the reference draws (its contents AND its attribute texts are not drawn), and counts one block piece; the answer names blocks_drawn_as_boxes (each block and outlines_drawn, how many outlines were drawn: a block with nothing visible in it draws none) with a note on what the outline covers (layers that are off or frozen in the drawing are left out; layers frozen only in one layout viewport, or marked do-not-plot in a PDF, are not subtracted, so there the outline can be larger than what the block would draw, never smaller). The drawing itself is never changed. Field types: blocks_expanded_total, largest_object.blocks_expanded_total, layers_that_reduce[].blocks_expanded_total_if_off and heaviest_blocks[].blocks_expanded_total_if_boxed (and heaviest_blocks_all_boxed.blocks_expanded_total) are each a JSON number up to 2^53, a decimal string above 2^53 (JSON clients lose precision there), or the words \"more than can be counted (nested references multiply past 1.8e19)\" when the count overflows (then no number of windows is given); blocks_expanded_limit is the limit (a number). A window or a tile is a picture of its own that expands only the objects reaching it, so a drawing with more block content than that comes whole as tiles (tiles with output, one file each), as layer passes (layers_off / only_layers: the layer the block references are on, not the layers of their contents) or with its heaviest blocks drawn as boxes. One object (a MINSERT, a block holding a whole plan) that alone needs more than the limit is expanded whole in every window touching it. Reading, search, measuring and extents never make a picture and are not limited. A layout is built whole, so draw the model space its viewports show (viewport: handle) in tiles instead. A block array (MINSERT) is drawn with at most 10,000 columns and 10,000 rows: an answer says arrays_clamped when one was drawn short.",
             "inputSchema": {"type": "object", "properties": {"document": doc, "path": {"type": "string", "description": "Open this drawing first"},
                 "space": {"type": "string"}, "viewport": {"type": ["string", "integer"]}, "window": window,
                 "tiles": {"type": ["object", "array", "integer"]}, "tile": {"type": "array"},
@@ -100,7 +100,7 @@ pub fn definitions() -> Vec<Value> {
                 "width": {"type": "integer", "minimum": 16, "maximum": 8192, "description": "svg / png pixels (default 1600 for svg, 2400 for png)"}, "height": {"type": "integer", "minimum": 16, "maximum": 8192}, "overwrite": {"type": "boolean"}},
                 "required": ["path"]},
             "annotations": writes, "_meta": {"whiq/files": {"read": ["source"], "opens": true}}}),
-        json!({"name": "edit", "description": "Change a drawing with many operations in one call (all or nothing by default: atomic: false keeps the ones that worked; a failed one is never kept in part). Each op: {op: \"command\", command, params} runs any CADCraft command (list_commands names them; e.g. line {points}, circle {center, radius}, text {at, text, height}, mtext, pline, hatch, dimlinear, insert {name, at}, move, copy, rotate, scale, mirror, erase {handles}, properties.set {handles, layer, color, …}, layer.new / layer.set / layer.delete, block {name, base, handles}, rename {table, from, to}, purge, layout.set {name}); {op: \"cmdline\", text} types at the command line; shorthands: add {type, …params}, delete {handles}, set_text {handle, text}, set_attributes {handle | block, values: {TAG: value}}, set_properties {handles, …}, layer {action: new|set|delete|current|rename, name, …}, block {action: define|insert|delete|rename, …}, space {name}, undo. Paths in params stay inside the roots; open/save/close are the server's own tools.",
+        json!({"name": "edit", "description": "Change a drawing with many operations in one call (all or nothing by default: atomic: false keeps the ones that worked; a failed one is never kept in part). Each op: {op: \"command\", command, params} runs any CADCraft command (list_commands names them; e.g. line {points}, circle {center, radius}, text {at, text, height}, mtext, pline, hatch, dimlinear, insert {name, at}, move, copy, rotate, scale, mirror, erase {handles}, properties.set {handles, layer, color, …}, layer.new / layer.set / layer.delete, block {name, base, handles}, rename {table, from, to}, purge, layout.set {name}); {op: \"cmdline\", text} types at the command line; shorthands: add {type, …params}, delete {handles}, set_text {handle, text}, set_attributes {handle | block, values: {TAG: value}}, set_properties {handles, …}, layer {action: new|set|delete|current|rename, name, …} (action set when not given), block {action: define|insert|delete|rename, …} (define when not given; delete removes the block's references too unless references: false), space {name}, undo. Paths in params stay inside the roots; open/save/close are the server's own tools.",
             "inputSchema": {"type": "object", "properties": {"document": doc, "ops": {"type": "array"}, "atomic": {"type": "boolean"}, "space": {"type": "string", "description": "Make this space current first (Model or a layout)"},
                 "command": {"type": "string", "description": "One command without ops (with params)"}, "params": {"type": "object"}, "text": {"type": "string", "description": "One command line without ops"}}},
             "annotations": rw}),
@@ -446,7 +446,9 @@ impl Engine {
         let exact = s(a, "match").is_some_and(|m| m.eq_ignore_ascii_case("exact"));
         ctx.stage("searching", 0);
         let hits = read::search(d, &sp, &query, exact, kinds.as_deref(), &flt, ctx)?;
-        let mut o = read::page("hits", hits, usize_arg(a, "continue_from", 0), usize_arg(a, "limit", 500).max(1));
+        // AGREED LIMIT (owner, 2026-11-28): 500 hits a page when no limit is given (the description says it) — why: item 26 rule 4, "Defaults -
+        // agreed" — arbitrary by agreement.
+        let mut o = read::page("hits", hits, usize_arg(a, "continue_from", 0), usize_arg(a, "limit", 500));
         o.insert("document".into(), json!(doc.handle));
         o.insert("query".into(), json!(query));
         let v = Value::Object(o);
@@ -640,7 +642,13 @@ impl Engine {
                     .map_err(|e| ToolError::new(code::FAILED, e.to_string(), "try DXF, or another version"))?;
                 let p = ctx.resolve(&file.to_string_lossy(), Access::Write)?;
                 let kept = write_file(&p, &bytes, policy)?;
-                saved.push(saved_entry(ctx.roots(), &p, bytes.len(), &fmt, kept.as_ref()));
+                // (item 26 rule 4: the version written is said, and whether it was the default — the drawing's own, a DWG at least 2004)
+                let mut e = saved_entry(ctx.roots(), &p, bytes.len(), &fmt, kept.as_ref());
+                e["version"] = json!(cadcraft_io::written_version(d, fmt == "dwg", version).year());
+                if version.is_none() {
+                    e["version_default_used"] = json!(if fmt == "dwg" { "the version of the file the drawing came from (2018 for a new drawing), at least 2004" } else { "the version of the file the drawing came from (2018 for a new drawing)" });
+                }
+                saved.push(e);
             }
             "pdf" => {
                 let mut o = Map::new();
@@ -650,6 +658,7 @@ impl Engine {
                     }
                 }
                 o.insert("title".into(), json!(doc.name()));
+                let paper_given = o.contains_key("paper");
                 let boxed = preview::boxed_blocks(d, a)?;
                 if !boxed.is_empty() {
                     o.insert("blocks_as_boxes".into(), json!(boxed));
@@ -672,6 +681,22 @@ impl Engine {
                     }
                     _ => {}
                 }
+                // (item 26 rule 4: the sheet a model-space PDF is made on is said, and whether it was the default; a layout prints on
+                // its own page setup)
+                let sheet_said = if o.contains_key("layouts") {
+                    json!({"paper": "each layout's own page setup"})
+                } else {
+                    match cadcraft_io::pdf::page_for(d, &space, &cadcraft_io::PdfOptions::from_json(&Value::Object(o.clone()))) {
+                        Ok(page) => {
+                            let mut v = json!({"paper": page.paper, "landscape": page.landscape});
+                            if !paper_given && matches!(space, Space::Model) {
+                                v["paper_default_used"] = json!("model space without `paper`: Letter (ANSI A) landscape, or A4 landscape for a drawing in millimetres");
+                            }
+                            v
+                        }
+                        Err(_) => json!({}),
+                    }
+                };
                 // Every sheet is counted before any is drawn; one over the limit and no file is made.
                 let plotted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     cadcraft_io::plot_complete(d, &space, &Value::Object(o), preview::block_limit(), Some(ctx.cancel.clone()))
@@ -690,10 +715,11 @@ impl Engine {
                 ctx.check()?;
                 let p = ctx.resolve(&file.to_string_lossy(), Access::Write)?;
                 let kept = write_file(&p, &plotted.bytes, policy)?;
-                saved.push(merged(
-                    saved_entry(ctx.roots(), &p, plotted.bytes.len(), "pdf", kept.as_ref()),
-                    Some(preview::pdf_blocks_note(&plotted.blocks)),
-                ));
+                let mut e = merged(saved_entry(ctx.roots(), &p, plotted.bytes.len(), "pdf", kept.as_ref()), Some(preview::pdf_blocks_note(&plotted.blocks)));
+                if let (Some(e), Some(s)) = (e.as_object_mut(), sheet_said.as_object()) {
+                    e.extend(s.clone());
+                }
+                saved.push(e);
             }
             "svg" | "png" => {
                 let sp = match a.get("space") {
@@ -763,6 +789,10 @@ impl Engine {
                         };
                         let mut e = merged(saved_entry(ctx.roots(), &p, size, &fmt, kept.as_ref()), Some(note));
                         e["space"] = json!(name);
+                        // (item 26 rule 4: the width is said, and whether it was the default)
+                        if a.get("width").is_none_or(Value::is_null) {
+                            e["width_default_used"] = json!(if fmt == "svg" { 1600 } else { 2400 });
+                        }
                         saved.push(e);
                     }
                     Ok(())
@@ -958,14 +988,22 @@ impl Modelled {
             }
         }
         if self.texts != after.texts {
-            let lost = only_in(&self.texts, &after.texts, 20);
-            problems.push(json!({"what": "texts", "before": self.texts.len(), "after": after.texts.len(), "lost_examples": lost}));
+            // AGREED LIMIT (owner, 2026-11-28): 20 lost-text examples, 5 changed-MTEXT examples, each MTEXT's contents cut at 300
+            // characters — the roundtrip's examples, with the totals and a note saying so — why: item 26 rule 3 (examples of a check,
+            // the counts are whole) — arbitrary by agreement. [C21]
+            let lost = only_in(&self.texts, &after.texts, usize::MAX);
+            let mut p = json!({"what": "texts", "before": self.texts.len(), "after": after.texts.len(), "lost": lost.len(), "lost_examples": lost.iter().take(20).collect::<Vec<_>>()});
+            if lost.len() > 20 {
+                p["note"] = json!(format!("the first 20 of the {} texts lost are shown", lost.len()));
+            }
+            problems.push(p);
         }
         if self.mtexts != after.mtexts {
             let lost = only_in(&self.mtexts, &after.mtexts, usize::MAX);
             let changed: Vec<Value> = lost.iter().take(5).map(|k| mtext_example(k)).collect();
+            let shown = if lost.len() > 5 { format!("; the first 5 of the {} are shown", lost.len()) } else { String::new() };
             problems.push(json!({"what": "mtext", "before": self.mtexts.len(), "after": after.mtexts.len(), "changed": lost.len(),
-                "examples": changed, "note": "multiline texts whose contents (formatting codes included), width, attachment or rotation changed"}));
+                "examples": changed, "note": format!("multiline texts whose contents (formatting codes included), width, attachment or rotation changed{shown}; an example's contents are cut at 300 characters (contents_cut says so)")}));
         }
         problems
     }
@@ -1008,9 +1046,14 @@ fn mtext_key(t: &cadcraft_engine::doc::MText) -> String {
 
 fn mtext_example(key: &str) -> Value {
     let mut it = key.split(KEY_SEP);
-    let contents: String = it.next().unwrap_or_default().chars().take(300).collect();
+    let full = it.next().unwrap_or_default();
+    let contents: String = full.chars().take(300).collect();
     let (width, attach, rotation) = (it.next().unwrap_or_default(), it.next().unwrap_or_default(), it.next().unwrap_or_default());
-    json!({"contents": contents, "width": width.parse::<f64>().ok(), "attach": attach.parse::<u8>().ok(), "rotation": rotation.parse::<f64>().ok()})
+    let mut v = json!({"contents": contents, "width": width.parse::<f64>().ok(), "attach": attach.parse::<u8>().ok(), "rotation": rotation.parse::<f64>().ok()});
+    if full.chars().count() > 300 {
+        v["contents_cut"] = json!(true);
+    }
+    v
 }
 
 /// A call that writes several files and fails part way: the error lists the files already
@@ -1106,6 +1149,18 @@ fn op_params(op: &Value) -> Value {
 }
 
 fn step_of(op: &Value, d: &Drawing) -> Result<Step, ToolError> {
+    // (item 26 blind review, rule 1: an op's own fields are checked as the tool's arguments are — `references: "no"` was read as the default
+    // true and deleted every reference; `action: 7` ran as `set`)
+    for k in ["op", "command", "type", "action", "text", "name"] {
+        if let Some(v) = op.get(k).filter(|v| !v.is_null() && !v.is_string()) {
+            return Err(ToolError::new(code::INVALID_ARGUMENT, format!("an op's `{k}` takes a text, and {v} was sent"), "send it as text (list_commands names the commands)"));
+        }
+    }
+    for k in ["references"] {
+        if let Some(v) = op.get(k).or_else(|| op.get("params").and_then(|p| p.get(k))).filter(|v| !v.is_null() && !v.is_boolean()) {
+            return Err(ToolError::new(code::INVALID_ARGUMENT, format!("an op's `{k}` takes true or false, and {v} was sent"), "send true or false without quotes; nothing was done"));
+        }
+    }
     let kind = op.get("op").and_then(Value::as_str).unwrap_or(if op.get("command").is_some() {
         "command"
     } else if op.get("text").is_some() && op.as_object().is_some_and(|o| o.len() == 1) {
@@ -1134,7 +1189,7 @@ fn step_of(op: &Value, d: &Drawing) -> Result<Step, ToolError> {
                 "polyline" | "lwpolyline" => "pline".to_string(),
                 "block_reference" | "blockref" | "insert" => "insert".to_string(),
                 // (item 26, C50: "dimension" is not one kind; it always made a linear one without a word)
-                "dimension" => {
+                "dimension" | "dim" => {
                     return Err(ToolError::new(
                         code::INVALID_ARGUMENT,
                         "`type: dimension` names no one kind of dimension",
@@ -1414,9 +1469,19 @@ fn edit_ops(doc: &mut Doc, before: &Before, all: &[Value], atomic: bool, ctx: &C
     let mut v = doc.info(ctx.roots());
     v["applied"] = json!(ok);
     v["failed"] = json!(results.len() - ok);
+    // (item 26 blind review: the ops that failed are listed on their own, with their index and reason — in a long call they were past the
+    // 25 results shown and only in the file)
+    let failed: Vec<Value> = results.iter().enumerate().filter(|(_, r)| r["ok"] != true).map(|(k, r)| json!({"index": k, "op": r["op"], "error": r.get("error").cloned().unwrap_or(Value::Null)})).collect();
     v["results"] = json!(results);
     v["entities"] = json!(doc.drawing()?.entity_count());
-    v["next_step"] = json!("save_drawing to keep the changes; render_preview to look at them");
+    v["next_step"] = if failed.is_empty() {
+        json!("save_drawing to keep the changes; render_preview to look at them")
+    } else {
+        json!(format!("{} op(s) failed (failed_ops names them and why) and the others were kept: fix and send those again, then save_drawing", failed.len()))
+    };
+    if !failed.is_empty() {
+        v["failed_ops"] = json!(failed);
+    }
     Ok(Reply::json(v))
 }
 

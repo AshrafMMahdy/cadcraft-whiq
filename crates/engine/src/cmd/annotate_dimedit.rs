@@ -13,7 +13,7 @@ use super::{DimText, add_dim, circle_of, dim, dims_of, pick_at};
 use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Most objects DIMBREAK Auto looks at, and most breaks it adds to one dimension.
-// AGREED LIMIT (owner, 2026-11-28): MAX_BREAK_OBJECTS = 20_000 (take), MAX_AUTO_BREAKS = 1000 — DIMBREAK Auto looks at 20,000 objects, adds 1,000 breaks — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E10]
+// AGREED LIMIT (owner, 2026-11-28): MAX_BREAK_OBJECTS = 20_000 (take), MAX_AUTO_BREAKS = 1000 — DIMBREAK Auto looks at 20,000 objects, adds 1,000 breaks; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E10]
 const MAX_BREAK_OBJECTS: usize = 20_000;
 const MAX_AUTO_BREAKS: usize = 1000;
 
@@ -478,6 +478,7 @@ fn crossings(dm_lines: &[Vec<Vec2>], prims: &[Prim]) -> Vec<Vec2> {
                 };
                 for q in pts {
                     if out.len() >= MAX_AUTO_BREAKS {
+                        cadcraft_geom::limits::left_out("engine.dimbreak.auto", "automatic breaks of one dimension (not made)", MAX_AUTO_BREAKS);
                         return out;
                     }
                     if !out.iter().any(|o: &Vec2| o.dist(q) < 1e-9) {
@@ -530,15 +531,19 @@ fn run_dimbreak(s: &mut Session, p: &Value) -> Result<Value> {
             };
             let space = s.space();
             let store = d.space(&space).ok_or_else(|| bad("dimbreak", "no current space"))?;
-            let others: Vec<(Handle, Vec<Prim>)> = store
+            let mut others: Vec<(Handle, Vec<Prim>)> = store
                 .iter()
                 .filter(|e| match &given {
                     Some(g) => g.contains(&e.handle),
                     None => !matches!(e.kind, EntityKind::Dimension(_) | EntityKind::Text(_) | EntityKind::MText(_)),
                 })
-                .take(MAX_BREAK_OBJECTS)
+                .take(MAX_BREAK_OBJECTS.saturating_add(1))
                 .map(|e| (e.handle, e.kind.prims()))
                 .collect();
+            if others.len() > MAX_BREAK_OBJECTS {
+                cadcraft_geom::limits::hit("engine.dimbreak.objects", || "DIMBREAK Auto looked for crossings among the first 20,000 objects only: crossings with the rest were not broken".into());
+                others.truncate(MAX_BREAK_OBJECTS);
+            }
             let mut plan = Vec::new();
             for h in &hs {
                 let Some(EntityKind::Dimension(dm)) = d.entity(*h).map(|e| &e.kind) else { continue };

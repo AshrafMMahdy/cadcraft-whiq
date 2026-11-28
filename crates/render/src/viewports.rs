@@ -7,8 +7,12 @@ use super::pipeline::PARALLEL_CHUNK;
 use super::pipeline::{Options, style_table, top_ctx, with_point_view};
 use super::{Bounds2, Builder, Ctx, Drawing, Entity, EntityKind, Handle, Mat3, Space, Vec2, clip, paper, pen, plotstyle};
 
+/// Viewports past [`MAX_VIEWPORTS`] are not drawn, and said (item 26 rule 5).
+pub(crate) fn viewports_hit() {
+    cadcraft_geom::limits::left_out("render.viewports", "viewports of one layout (not drawn)", MAX_VIEWPORTS);
+}
 /// Upper bound on viewports drawn per layout (hostile files).
-// AGREED LIMIT (owner, 2026-11-28): MAX_VIEWPORTS: usize = 256 — a layout's viewports past the 256th are not drawn (preview, SVG, PDF) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D19]
+// AGREED LIMIT (owner, 2026-11-28): MAX_VIEWPORTS: usize = 256 — a layout's viewports past the 256th are not drawn (preview, SVG, PDF); said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D19]
 pub(crate) const MAX_VIEWPORTS: usize = 256;
 
 /// A paper-space viewport: its border (as an ordinary entity) and model space seen through it.

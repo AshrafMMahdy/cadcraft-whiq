@@ -15,7 +15,7 @@ use crate::cmd::{CommandSpec, bad, bool_or, point_param, str_param, targets};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Table size limits (the TABLE command's).
-// AGREED LIMIT (owner, 2026-11-28): MAX_TABLE_ROWS = 2000, MAX_TABLE_COLS = 200, MAX_TAGS = 190 — DATAEXTRACTION table refused past 2,000 rows; attribute columns past 190 silently dropped — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E15]
+// AGREED LIMIT (owner, 2026-11-28): MAX_TABLE_ROWS = 2000, MAX_TABLE_COLS = 200, MAX_TAGS = 190 — DATAEXTRACTION table refused past 2,000 rows; attribute columns past 190 dropped; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E15]
 const MAX_TABLE_ROWS: usize = 2000;
 const MAX_TABLE_COLS: usize = 200;
 /// Attribute columns kept at most.
@@ -138,8 +138,12 @@ fn table(found: &[Found], o: &Options) -> (Vec<String>, Vec<Vec<Cell>>) {
     let mut tags: Vec<String> = Vec::new();
     for f in found {
         for (t, _) in &f.values {
-            if tags.len() < MAX_TAGS && matches(&o.tags, t) && !tags.contains(t) {
-                tags.push(t.clone());
+            if matches(&o.tags, t) && !tags.contains(t) {
+                if tags.len() < MAX_TAGS {
+                    tags.push(t.clone());
+                } else {
+                    cadcraft_geom::limits::left_out("engine.dataextraction.tags", "attribute columns of the extraction (not in the table)", MAX_TAGS);
+                }
             }
         }
     }

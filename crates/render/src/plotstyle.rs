@@ -87,8 +87,13 @@ impl Styler {
     pub(crate) fn apply(&self, ink: Ink, named: Option<usize>, lw: f32, lineweights: bool) -> (Ink, f32) {
         let Some(s) = self.style(ink, named) else { return (ink, lw) };
         let lw = match s.lineweight {
-            // AGREED LIMIT (owner, 2026-11-28): w.min(211) — lineweights over 2.11 mm drawn as 2.11 — why: item 26 rule 6, "Necessary limits - agreed" — necessary because AutoCAD's largest lineweight) |. [D45]
-            Some(w) if lineweights => f32::from(w.min(211)) / 100.0,
+            // AGREED LIMIT (owner, 2026-11-28): w.min(211) — lineweights over 2.11 mm drawn as 2.11; said in the answer's warnings when it is hit — why: item 26 rule 6, "Necessary limits - agreed" — necessary because 2.11 mm is AutoCAD's largest lineweight. [D45]
+            Some(w) if lineweights => {
+                if w > 211 {
+                    cadcraft_geom::limits::hit("render.plotstyle.lineweight", || "plot-style lineweights over 2.11 mm were drawn at 2.11 mm, AutoCAD's largest".into());
+                }
+                f32::from(w.min(211)) / 100.0
+            }
             _ => lw,
         };
         if s.keeps_color() {

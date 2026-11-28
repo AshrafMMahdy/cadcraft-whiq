@@ -14,7 +14,7 @@ use crate::cmd::{bad, bool_or, point_param, points_param, size_param, str_param,
 use crate::{Accept, Input, Interactive, Picker, Prompt, Result, Session, Step};
 
 /// Upper bound on hatches edited by one call.
-// AGREED LIMIT (owner, 2026-11-28): MAX_EDITED = 10_000 (take); MAX_LOOPS = 2000 — HATCHEDIT edits only the first 10,000 hatches named (silent); separating a hatch of over 2,000 loops refused — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E20]
+// AGREED LIMIT (owner, 2026-11-28): MAX_EDITED = 10_000 (take); MAX_LOOPS = 2000 — HATCHEDIT edits only the first 10,000 hatches named; separating a hatch of over 2,000 loops refused; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E20]
 const MAX_EDITED: usize = 10_000;
 /// Upper bound on loops looked up when linking hatches to boundary objects in one call (each
 /// lookup scans the hatch's space), and on the loops of a hatch split into separate hatches.
@@ -23,7 +23,11 @@ const MAX_LOOPS: usize = 2000;
 fn hatches(s: &Session, p: &Value) -> Result<Vec<Handle>> {
     let hs = targets(s, p)?;
     let d = s.doc()?;
-    let out: Vec<Handle> = hs.into_iter().filter(|h| matches!(d.entity(*h).map(|e| &e.kind), Some(EntityKind::Hatch(_)))).take(MAX_EDITED).collect();
+    let mut out: Vec<Handle> = hs.into_iter().filter(|h| matches!(d.entity(*h).map(|e| &e.kind), Some(EntityKind::Hatch(_)))).take(MAX_EDITED + 1).collect();
+    if out.len() > MAX_EDITED {
+        cadcraft_geom::limits::left_out("engine.hatchedit.hatches", "hatches named to HATCHEDIT (not edited)", MAX_EDITED);
+        out.truncate(MAX_EDITED);
+    }
     if out.is_empty() {
         return Err(bad("hatchedit", "select one or more hatches"));
     }
@@ -402,7 +406,12 @@ pub(super) fn run_hatchedit(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let boundary: Option<Vec<Handle>> = match p.get("boundary") {
         None | Some(Value::Null) => None,
-        Some(Value::Array(a)) => Some(a.iter().filter_map(|v| v.as_str().and_then(Handle::parse_hex)).take(MAX_EDITED).collect()),
+        Some(Value::Array(a)) => {
+            if a.len() > MAX_EDITED {
+                cadcraft_geom::limits::left_out("engine.hatchedit.boundary", "boundary objects given to HATCHEDIT (not used)", MAX_EDITED);
+            }
+            Some(a.iter().filter_map(|v| v.as_str().and_then(Handle::parse_hex)).take(MAX_EDITED).collect())
+        }
         Some(_) => return Err(bad("hatchedit", "`boundary` is an array of object handles")),
     };
     let associate = bool_or(p, "associate", false);

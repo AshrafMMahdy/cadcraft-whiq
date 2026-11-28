@@ -24,7 +24,11 @@ pub(crate) fn read_entity(tags: &[Tag]) -> Image {
     let pct = |c: i32, d: u8| i(c).and_then(|v| u8::try_from(v.clamp(0, 100)).ok()).unwrap_or(d);
     let xs = tags.iter().filter(|t| t.code == 14).map(Tag::f64);
     let ys = tags.iter().filter(|t| t.code == 24).map(Tag::f64);
-    let mut clip: Vec<Vec2> = xs.zip(ys).take(MAX_CLIP).map(|(x, y)| Vec2::new(x, y)).collect();
+    let mut clip: Vec<Vec2> = xs.zip(ys).take(MAX_CLIP.saturating_add(1)).map(|(x, y)| Vec2::new(x, y)).collect();
+    if clip.len() > MAX_CLIP {
+        cadcraft_geom::limits::left_out("io.image.clip", "clip boundary points of one image", MAX_CLIP);
+        clip.truncate(MAX_CLIP);
+    }
     // A rectangular boundary (type 1) is two opposite corners.
     if i(71) == Some(1) {
         clip.truncate(2);
@@ -167,6 +171,11 @@ fn fill(store: &mut EntityStore, by_image: &HashMap<Handle, &Def>, budget: &mut 
         // (geometry fields are still applied) so retained memory stays bounded.
         let cost = def.path.len() + def.name.len();
         let copy_strings = budget.checked_sub(cost).map(|left| *budget = left).is_some();
+        if !copy_strings {
+            cadcraft_geom::limits::hit("io.image.strings", || {
+                "images past 64 MB of copied image paths and names were read without their file path and name (a bound against damaged files)".into()
+            });
+        }
         store.modify(h, |e| {
             if let EntityKind::Image(i) = &mut e.kind {
                 if copy_strings {

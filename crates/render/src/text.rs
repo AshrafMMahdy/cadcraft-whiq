@@ -10,7 +10,7 @@ use lyon_tessellation::math::point;
 use lyon_tessellation::path::Path;
 use lyon_tessellation::{FillOptions, FillTessellator, FillVertex};
 
-// AGREED LIMIT (owner, 2026-11-28): MAX_POINTS = 16_384 per glyph outline (and coordinates over 1.0e6) — a glyph with more outline points is drawn empty — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D39]
+// AGREED LIMIT (owner, 2026-11-28): MAX_POINTS = 16_384 per glyph outline (and coordinates over 1.0e6) — a glyph with more outline points is drawn empty; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D39]
 const MAX_POINTS: usize = 16_384;
 const MAX_ENTRIES: usize = 8192;
 const MAX_CACHE_BYTES: usize = 64 << 20;
@@ -79,6 +79,9 @@ pub(super) fn mesh(g: &TextGlyph, xf: Mat3, pixel: f64) -> Arc<Mesh> {
     let points = contours.iter().map(Vec::len).try_fold(0usize, usize::checked_add);
     // Font data is untrusted; don't hand unbounded or invalid paths to the tessellator.
     if points.is_none_or(|n| n > MAX_POINTS) || contours.iter().flatten().any(|p| !p.is_finite() || p.x.abs().max(p.y.abs()) > 1.0e6) {
+        cadcraft_geom::limits::hit("render.text.glyph", || {
+            "characters whose font outline has more than 16,384 points (or points out of range) were drawn empty: the font file looks damaged".into()
+        });
         return Arc::new(Mesh { contours: Arc::default(), triangles: Vec::new() });
     }
     let contours = match detail {
@@ -205,6 +208,9 @@ pub(super) fn triangulate_placed(contours: &[Vec<Vec2>]) -> Vec<Vec2> {
         !p.is_finite() || d.x.abs().max(d.y.abs()) > 1.0e6
     };
     if !points.is_some_and(|n| n <= MAX_POINTS) || contours.iter().flatten().any(out_of_range) {
+        cadcraft_geom::limits::hit("render.text.placed", || {
+            "text outlines of more than 16,384 points (or spread over more than 1,000,000 units) were filled the simpler even-odd way".into()
+        });
         return crate::fill::triangulate_evenodd(contours);
     }
     let local: Vec<Vec<Vec2>> = contours.iter().map(|c| c.iter().map(|&p| p - origin).collect()).collect();

@@ -17,7 +17,7 @@ use cadcraft_dxf::Tag;
 use cadcraft_geom::Vec3;
 
 /// Most leader roots (landings) read per multileader.
-// AGREED LIMIT (owner, 2026-11-28): multileader roots 256, lines 4096, vertices 100_000, attributes 4096; MLINE styles 10_000; region vertices 1_000_000 (and 300 kept in xdata on write); image clip 100_000; image strings 64 << 20; table JSON 8 << 20; viewport til… — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D10]
+// AGREED LIMIT (owner, 2026-11-28): multileader roots 256, lines 4096, vertices 100_000, attributes 4096; MLINE styles 10_000; region vertices 1_000_000 (and 300 kept in xdata on write); image clip 100_000; image strings 64 << 20; table JSON 8 << 20; viewport tiles 64; names take(255); MLINE style name take(32) on write — parts past these are dropped or names cut; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D10]
 const MAX_ROOTS: usize = 256;
 /// Most leader lines read per multileader, over all its roots.
 const MAX_LINES: usize = 4096;
@@ -161,10 +161,12 @@ fn parse(tags: &[Tag]) -> Parsed {
                 // Block attribute values: ATTDEF handle (330), index, width, then the text (302).
                 330 => attrib = handle(t),
                 302 => {
-                    if let Some(h) = attrib.take()
-                        && p.attribs.len() < MAX_ATTRIBS
-                    {
-                        p.attribs.push((h, t.str()));
+                    if let Some(h) = attrib.take() {
+                        if p.attribs.len() < MAX_ATTRIBS {
+                            p.attribs.push((h, t.str()));
+                        } else {
+                            cadcraft_geom::limits::left_out("io.mleader.attribs", "block attribute values of one multileader", MAX_ATTRIBS);
+                        }
                     }
                 }
                 _ => {}
@@ -175,6 +177,8 @@ fn parse(tags: &[Tag]) -> Parsed {
                     root_kept = p.roots.len() < MAX_ROOTS;
                     if root_kept {
                         p.roots.push(Root::default());
+                    } else {
+                        cadcraft_geom::limits::left_out("io.mleader.roots", "leader roots (landings) of one multileader", MAX_ROOTS);
                     }
                     lvl = Level::Root;
                 }
@@ -215,6 +219,9 @@ fn parse(tags: &[Tag]) -> Parsed {
                 301 => lvl = Level::Entity,
                 304 if t.str().trim_start().starts_with("LEADER_LINE") => {
                     line_kept = root_kept && lines < MAX_LINES;
+                    if root_kept && !line_kept {
+                        cadcraft_geom::limits::left_out("io.mleader.lines", "leader lines of one multileader", MAX_LINES);
+                    }
                     if line_kept && let Some(r) = p.roots.last_mut() {
                         r.lines.push(Vec::new());
                         lines += 1;
@@ -240,6 +247,9 @@ fn parse(tags: &[Tag]) -> Parsed {
                 301 => lvl = Level::Entity,
                 10 => {
                     vertex_kept = line_kept && vertices < MAX_VERTICES;
+                    if line_kept && !vertex_kept {
+                        cadcraft_geom::limits::left_out("io.mleader.vertices", "leader line vertices of one multileader", MAX_VERTICES);
+                    }
                     if vertex_kept && let Some(l) = p.roots.last_mut().and_then(|r| r.lines.last_mut()) {
                         l.push(Vec3::new(f, 0.0, 0.0));
                         vertices += 1;

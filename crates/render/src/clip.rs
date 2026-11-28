@@ -168,7 +168,7 @@ pub fn clip_triangles(tris: &[Vec2], r: &Bounds2) -> Vec<Vec2> {
 }
 
 /// Most vertices a clip boundary keeps (denser outlines are thinned; hostile files).
-// AGREED LIMIT (owner, 2026-11-28): MAX_CLIP_POINTS: usize = 4096 (denser outlines thinned) — a clip boundary of more points is thinned (the clip drawn differs) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D21]
+// AGREED LIMIT (owner, 2026-11-28): MAX_CLIP_POINTS: usize = 4096 (denser outlines thinned) — a clip boundary of more points is thinned (the clip drawn differs); said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D21]
 pub const MAX_CLIP_POINTS: usize = 4096;
 /// Horizontal bands the clip polygon's edges are bucketed into.
 const BANDS: usize = 64;
@@ -198,7 +198,10 @@ pub fn boundary_polygon(k: &EntityKind) -> Option<Vec<Vec2>> {
             if !p.closed && !ends {
                 return None;
             }
-            // AGREED LIMIT (owner, 2026-11-28): p.points.iter().take(1_000_000) — polyline clip boundaries past 1 M points cut — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D22]
+            // AGREED LIMIT (owner, 2026-11-28): p.points.iter().take(1_000_000) — polyline clip boundaries past 1 M points cut; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D22]
+            if p.points.len() > 1_000_000 {
+                cadcraft_geom::limits::left_out("render.clip.points", "points of one 3D polyline clip boundary", 1_000_000);
+            }
             pts.extend(p.points.iter().take(1_000_000).map(|v| v.xy()));
         }
         EntityKind::Circle(c) => {
@@ -235,6 +238,11 @@ pub fn boundary_polygon(k: &EntityKind) -> Option<Vec<Vec2>> {
 fn clean_polygon(pts: Vec<Vec2>) -> Option<Vec<Vec2>> {
     let mut out: Vec<Vec2> = Vec::with_capacity(pts.len().min(MAX_CLIP_POINTS));
     let stride = pts.len().div_ceil(MAX_CLIP_POINTS).max(1);
+    if stride > 1 {
+        cadcraft_geom::limits::hit("render.clip.thinned", || {
+            format!("clip boundaries of more than {} points were thinned to that many: the clipped picture follows them less closely", cadcraft_geom::limits::thousands(MAX_CLIP_POINTS))
+        });
+    }
     for p in pts.into_iter().step_by(stride) {
         if p.is_finite() && !out.last().is_some_and(|l| l.near(p, 1e-12)) {
             out.push(p);

@@ -28,7 +28,7 @@ pub(super) struct Objects {
     wipeout_frame: Option<i64>,
 }
 
-// AGREED LIMIT (owner, 2026-11-28): MAX_OBJECTS = 1_000_000 (named objects, XRECORDs, table styles, raw objects, classes); MAX_XDATA_GROUPS = 16_384 per record; MAX_DEPTH = 64 ownership chain; MAX_DATA_STORE_GROUPS = 1 << 26 — objects past a million, xdata past 1… — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D8]
+// AGREED LIMIT (owner, 2026-11-28): MAX_OBJECTS = 1_000_000 (named objects, XRECORDs, table styles, raw objects, classes); MAX_XDATA_GROUPS = 16_384 per record; MAX_DEPTH = 64 ownership chain; MAX_DATA_STORE_GROUPS = 1 << 26 — objects past a million, xdata past 16,384 groups per object and deeper ownership are not kept, so they are missing from a save; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D8]
 pub(super) const MAX_OBJECTS: usize = 1_000_000;
 
 impl Objects {
@@ -48,10 +48,12 @@ impl Objects {
                     match t.code {
                         3 => name = Some(t.str()),
                         350 | 360 => {
-                            if let Some(n) = name.take()
-                                && self.names.len() < MAX_OBJECTS
-                            {
-                                self.names.insert(t.str().trim().to_ascii_uppercase(), n);
+                            if let Some(n) = name.take() {
+                                if self.names.len() < MAX_OBJECTS {
+                                    self.names.insert(t.str().trim().to_ascii_uppercase(), n);
+                                } else {
+                                    cadcraft_geom::limits::left_out("io.objects.names", "named dictionary entries of the file", MAX_OBJECTS);
+                                }
                             }
                         }
                         _ => {}
@@ -76,6 +78,10 @@ impl Objects {
                 if let (Some(name), Some(view)) = (T(tags.get(start..).unwrap_or(&[])).s(1), layout_view(tags)) {
                     self.layout_views.push((name, view));
                 }
+            }
+            // (item 26 rule 5: an object past the bound is said, not only left out)
+            "XRECORD" | "TABLESTYLE" | "DIMASSOC" | "MLEADERSTYLE" | "GROUP" | "SORTENTSTABLE" | "LAYOUT" => {
+                cadcraft_geom::limits::left_out("io.objects.kind", "objects of one kind (XRECORD, table style, group, layout…) in the file", MAX_OBJECTS);
             }
             _ => {}
         }

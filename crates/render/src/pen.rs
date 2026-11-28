@@ -56,11 +56,11 @@ pub const PATTERN_MM: f64 = 1.0;
 
 /// Pattern cells visited per display list; past it the remaining areas stay solid (huge areas at
 /// a tiny plot scale would otherwise produce unbounded geometry).
-// AGREED LIMIT (owner, 2026-11-28): MAX_PATTERN_CELLS = 2_000_000 ("past it the remaining areas stay solid") — plot-style fill patterns past 2 M cells drawn solid — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D36]
+// AGREED LIMIT (owner, 2026-11-28): MAX_PATTERN_CELLS = 2_000_000 ("past it the remaining areas stay solid") — plot-style fill patterns past 2 M cells drawn solid; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D36]
 pub const MAX_PATTERN_CELLS: usize = 2_000_000;
 
 /// Miters longer than this many half widths are drawn bevelled (as PDF's default miter limit).
-// AGREED LIMIT (owner, 2026-11-28): MITER_LIMIT = 10.0, ROUND_STEPS = 12 — miters bevelled past 10 half-widths — why: item 26 rule 6, "Necessary limits - agreed" — necessary because PDF's default) |. [D37]
+// AGREED LIMIT (owner, 2026-11-28): MITER_LIMIT = 10.0, ROUND_STEPS = 12 — miters bevelled past 10 half-widths — why: item 26 rule 6, "Necessary limits - agreed" — necessary because 10 is PDF's default miter limit. [D37]
 const MITER_LIMIT: f64 = 10.0;
 
 /// Segments of a half circle (round ends and joins).
@@ -312,6 +312,9 @@ pub fn pattern(tris: &[Vec2], fill: FillStyle, pitch: f64, budget: &mut usize) -
             };
             let cells = (i1 - i0 + 1.0) * (j1 - j0 + 1.0);
             if !(cells.is_finite() && cells <= *budget as f64) {
+                cadcraft_geom::limits::hit("render.pen.pattern", || {
+                    "plot-style fill patterns past 2,000,000 pattern cells in one picture were drawn solid (a work bound)".into()
+                });
                 return None;
             }
             *budget = budget.saturating_sub(cells as usize);

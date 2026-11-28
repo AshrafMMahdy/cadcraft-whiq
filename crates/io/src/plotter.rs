@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::{IoError, PdfOptions, Result, pdf};
 
 /// Largest PNG plot (pixels); larger sheets are drawn at a lower resolution.
-// AGREED LIMIT (owner, 2026-11-28): MAX_PNG_PIXELS: f64 = 40.0e6; .min(16384.0 / w.max(h)); resolution … .unwrap_or(300.0).clamp(50.0, 2400.0) — a plotted PNG (edit's plot to PNG) is drawn at a lower resolution past 40 MP or 16,384 px; dpi default 300 held to 50–… — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D56]
+// AGREED LIMIT (owner, 2026-11-28): MAX_PNG_PIXELS: f64 = 40.0e6; .min(16384.0 / w.max(h)); resolution … .unwrap_or(300.0).clamp(50.0, 2400.0) — a plotted PNG (edit's plot to PNG) is drawn at a lower resolution past 40 MP or 16,384 px; dpi default 300 held to 50–2,400; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D56]
 pub const MAX_PNG_PIXELS: f64 = 40.0e6;
 
 /// Plot `space` with JSON options (the engine's `plot` hook): PDF unless `output` is `png` or
@@ -72,6 +72,7 @@ fn fit_scale(b: &Bounds2, sheet: &Sheet, o: &PdfOptions) -> f64 {
 fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
     let o = PdfOptions::from_json(opts);
     let (sheet, page) = sheet(d, space, &o)?;
+    // (item 26 rule 1: a resolution outside 50–2,400 dpi is refused by `validate_plot_offset_json`, not held to it)
     let dpi = opts.get("resolution").and_then(Value::as_f64).filter(|r| r.is_finite()).unwrap_or(300.0).clamp(50.0, 2400.0);
     // Pixels per paper unit, lowered so the image stays within the caps.
     let mut k = sheet.unit_mm / 25.4 * dpi;
@@ -79,6 +80,11 @@ fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
     let shrink = (MAX_PNG_PIXELS / (w * h).max(1.0)).sqrt().min(16384.0 / w.max(h).max(1.0)).min(1.0);
     if !(shrink.is_finite() && shrink > 0.0) {
         return Err(IoError::Format("the sheet is too large to plot as an image".into()));
+    }
+    if shrink < 1.0 {
+        cadcraft_geom::limits::hit("io.plot.png_pixels", || {
+            format!("PNG plots over 40,000,000 pixels or 16,384 pixels a side were drawn at a lower resolution than asked ({:.0} dpi here)", dpi * shrink)
+        });
     }
     k *= shrink;
     let px = |v: f64| (v * k).round().clamp(1.0, 16384.0) as u32;
@@ -203,7 +209,10 @@ mod tests {
         let layout = Space::Paper(d.layouts[0].name.clone());
         let svg = String::from_utf8(plot(&d, &layout, &json!({"output": "svg"})).unwrap()).unwrap();
         assert!(svg.starts_with("<svg"));
-        assert!(plot(&d, &layout, &json!({"output": "png", "resolution": f64::NAN, "margins": [1, 2, 3]})).is_ok());
+        // (item 26 rule 1: a resolution that is no number and margins of three values are refused in words)
+        assert!(plot(&d, &layout, &json!({"output": "png", "resolution": f64::NAN})).is_err());
+        assert!(plot(&d, &layout, &json!({"output": "png", "margins": [1, 2, 3]})).is_err());
+        assert!(plot(&d, &layout, &json!({"output": "png"})).is_ok());
         assert!(plot(&d, &Space::Model, &json!({"output": "dwf"})).is_err());
         assert!(plot(&d, &Space::Model, &json!({})).unwrap().starts_with(b"%PDF"));
     }

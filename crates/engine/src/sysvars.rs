@@ -277,6 +277,16 @@ pub fn set(s: &mut Session, name: &str, v: &Value) -> Result<()> {
         return Err(EngineError::BadParams { cmd: "setvar".into(), msg: format!("{n} is read-only") });
     }
     let bad = || EngineError::BadParams { cmd: "setvar".into(), msg: format!("invalid value for {n}") };
+    // WHIQ (item 26 rule 1, the blind review's 1): a value outside a variable's range is refused in words, not held to it
+    // (`setvar MAXARRAY 5` answered `100` without a word)
+    let ranged = |lo: f64, hi: f64| -> Result<f64> {
+        let x = as_f64(v).ok_or_else(bad)?;
+        if (lo..=hi).contains(&x) {
+            Ok(x)
+        } else {
+            Err(EngineError::BadParams { cmd: "setvar".into(), msg: format!("{n} takes {lo} to {hi}, not {x}") })
+        }
+    };
     let st = &mut s.settings;
     match n.as_str() {
         "OSMODE" => st.osmode = v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).ok_or_else(bad)? as u32 & 0x7fff,
@@ -312,7 +322,7 @@ pub fn set(s: &mut Session, name: &str, v: &Value) -> Result<()> {
                 .ok_or_else(bad)?;
             s.doc_mut()?.header.set(&n, cadcraft_doc::HVal::Point(unit.to3(0.0)));
         }
-        "GRIDMAJOR" => st.gridmajor = as_f64(v).ok_or_else(bad)?.clamp(1.0, 100.0) as u32,
+        "GRIDMAJOR" => st.gridmajor = ranged(1.0, 100.0)? as u32,
         "DYNDIGRIP" => st.dyndigrip = as_i(v).filter(|i| (0..=31).contains(i)).and_then(|i| u32::try_from(i).ok()).ok_or_else(bad)?,
         "DYNDIVIS" => st.dyndivis = as_i(v).filter(|i| (0..=2).contains(i)).and_then(|i| u8::try_from(i).ok()).ok_or_else(bad)?,
         "DYNMODE" => st.dynmode = as_bool(v).ok_or_else(bad)?,
@@ -346,8 +356,8 @@ pub fn set(s: &mut Session, name: &str, v: &Value) -> Result<()> {
         "WINDOWAREACOLOR" => st.windowareacolor = small(v, 255).filter(|c| *c >= 1).ok_or_else(bad)?,
         "CROSSINGAREACOLOR" => st.crossingareacolor = small(v, 255).filter(|c| *c >= 1).ok_or_else(bad)?,
         "SELECTIONAREAOPACITY" => st.selectionareaopacity = small(v, 100).ok_or_else(bad)?,
-        "PICKBOX" => st.pickbox = as_f64(v).ok_or_else(bad)?.clamp(0.0, 50.0),
-        "APERTURE" => st.aperture = as_f64(v).ok_or_else(bad)?.clamp(1.0, 50.0),
+        "PICKBOX" => st.pickbox = ranged(0.0, 50.0)?,
+        "APERTURE" => st.aperture = ranged(1.0, 50.0)?,
         "PICKFIRST" => st.pickfirst = as_bool(v).ok_or_else(bad)?,
         "ACADLSPASDOC" => st.acadlspasdoc = as_bool(v).ok_or_else(bad)?,
         "CMDECHO" => st.cmdecho = small(v, 1).ok_or_else(bad)? == 1,
@@ -355,10 +365,10 @@ pub fn set(s: &mut Session, name: &str, v: &Value) -> Result<()> {
         "PICKADD" => st.pickadd = as_bool(v).ok_or_else(bad)?,
         "PICKDRAG" => st.pickdrag = as_i(v).filter(|b| matches!(b, 0 | 2)).map(|b| b == 2).ok_or_else(bad)?,
         "PICKSTYLE" => st.pickstyle = as_i(v).filter(|b| (0..=3).contains(b)).and_then(|b| u8::try_from(b).ok()).ok_or_else(bad)?,
-        "GRIPSIZE" => st.gripsize = as_f64(v).ok_or_else(bad)?.clamp(1.0, 255.0),
-        "CURSORSIZE" => st.cursorsize = as_f64(v).ok_or_else(bad)?.clamp(1.0, 100.0),
-        // AGREED LIMIT (owner, 2026-11-28): MAXARRAY … .clamp(100.0, 10_000_000.0) — setting MAXARRAY outside 100–10 M is silently clamped — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E23]
-        "MAXARRAY" => st.maxarray = as_f64(v).ok_or_else(bad)?.clamp(100.0, 10_000_000.0) as u64,
+        "GRIPSIZE" => st.gripsize = ranged(1.0, 255.0)?,
+        "CURSORSIZE" => st.cursorsize = ranged(1.0, 100.0)?,
+        // AGREED LIMIT (owner, 2026-11-28): MAXARRAY 100 to 10,000,000 — a MAXARRAY outside it is refused in words — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E23]
+        "MAXARRAY" => st.maxarray = ranged(100.0, 10_000_000.0)? as u64,
         "ZOOMFACTOR" => st.zoomfactor = as_i(v).filter(|z| (3..=100).contains(z)).ok_or_else(bad)? as u32,
         "MEASUREINIT" => st.measureinit = small(v, 1).ok_or_else(bad)? == 1,
         "FONTALT" => cadcraft_fonts::ttf::set_font_alt(v.as_str().ok_or_else(bad)?),

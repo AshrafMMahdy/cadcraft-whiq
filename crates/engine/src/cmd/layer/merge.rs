@@ -23,6 +23,7 @@ fn protected(name: &str) -> bool {
 
 /// `key` as one name or a list of names.
 fn names_param(p: &Value, key: &str) -> Vec<String> {
+    crate::cmd::layout::names_hit(p.get(key));
     match p.get(key) {
         Some(Value::String(s)) => vec![s.clone()],
         Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).take(10_000).map(str::to_string).collect(),

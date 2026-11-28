@@ -25,7 +25,7 @@ use crate::{EngineError, Result, Session};
 /// Formats EXPORT writes (the io layer picks the writer from the extension).
 pub const EXPORT_FORMATS: &[&str] = &["dxf", "dwg", "svg", "png", "pdf"];
 /// Default and largest plot preview width, in pixels.
-// AGREED LIMIT (owner, 2026-11-28): PREVIEW_PX = 1200; MAX_PREVIEW_PX = 4096; .unwrap_or(PREVIEW_PX).clamp(16, MAX_PREVIEW_PX) — plot preview width default 1,200, held to 16–4,096 — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E7]
+// AGREED LIMIT (owner, 2026-11-28): PREVIEW_PX = 1200; MAX_PREVIEW_PX = 4096; .unwrap_or(PREVIEW_PX).clamp(16, MAX_PREVIEW_PX) — plot preview width 1,200 px by default; a width outside 16–4,096 is refused in words — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E7]
 const PREVIEW_PX: u64 = 1200;
 const MAX_PREVIEW_PX: u64 = 4096;
 /// Most sheets one PUBLISH plots.
@@ -410,7 +410,11 @@ fn run_preview(s: &mut Session, p: &Value) -> Result<Value> {
     let transparency = super::plotters::plot_transparency(s, p).unwrap_or(page.plot_transparency);
     let fit = p.get("fit").and_then(Value::as_bool).unwrap_or(matches!(space, Space::Model));
     let scale = p.get("scale").and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0);
-    let width = p.get("width").and_then(Value::as_u64).unwrap_or(PREVIEW_PX).clamp(16, MAX_PREVIEW_PX);
+    // (item 26 rule 1: a width outside 16–4,096 px is refused, not held to it)
+    let width = match p.get("width").filter(|v| !v.is_null()) {
+        None => PREVIEW_PX,
+        Some(w) => w.as_u64().filter(|w| (16..=MAX_PREVIEW_PX).contains(w)).ok_or_else(|| bad("preview", format!("`width` must be a whole number of pixels from 16 to {MAX_PREVIEW_PX}")))?,
+    };
     let height = ((width as f64) * sheet.size.y / sheet.size.x).round();
     let height = if height.is_finite() { (height as u64).clamp(16, MAX_PREVIEW_PX) } else { width };
     let px_per_paper_unit = width as f64 / sheet.size.x;
@@ -517,7 +521,7 @@ fn run_publish(s: &mut Session, p: &Value) -> Result<Value> {
 // ---------- PDFBOOK ----------
 
 /// Frame sizes match a paper to this many millimetres.
-// AGREED LIMIT (owner, 2026-11-28): FRAME_TOL_MM = 0.5; MAX_FRAMES = 100_000 (take) — PDFBOOK looks at the first 100,000 model objects for sheet frames — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E8]
+// AGREED LIMIT (owner, 2026-11-28): FRAME_TOL_MM = 0.5; MAX_FRAMES = 100_000 (take) — PDFBOOK looks at the first 100,000 model objects for sheet frames; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E8]
 const FRAME_TOL_MM: f64 = 0.5;
 /// Most frames one PDFBOOK looks at.
 const MAX_FRAMES: usize = 100_000;
@@ -547,6 +551,11 @@ fn paper_for(w: f64, h: f64) -> Option<(&'static str, bool)> {
 fn frame_books(d: &Drawing, frame_height: f64, unit: f64) -> (Vec<Vec<Frame>>, usize) {
     let mut found: Vec<(i64, f64, Frame)> = Vec::new();
     let mut skipped = 0;
+    if d.model.len() > MAX_FRAMES {
+        cadcraft_geom::limits::hit("engine.pdfbook.frames", || {
+            "PDFBOOK looked for sheet frames among the first 100,000 model-space objects only: frames drawn after them were not found".into()
+        });
+    }
     for e in d.model.iter().take(MAX_FRAMES) {
         let EntityKind::LwPolyline(pl) = &e.kind else { continue };
         if !pl.closed {

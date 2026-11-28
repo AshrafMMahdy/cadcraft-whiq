@@ -297,9 +297,9 @@ pub(crate) struct WhiqArgs {
     /// The name saves are stamped with (a call's `caller` overrides it)
     #[arg(long, value_name = "NAME", conflicts_with = "connect")]
     pub(crate) author: Option<String>,
-    /// A call arriving while another runs waits this long, then answers `busy` (0 to 600000)
+    /// A call arriving while another runs waits this long, then answers `busy`
     // WHIQ (item 26, rule 1: a flag outside what works is refused in words, as in the other craft engines)
-    #[arg(long, value_name = "MS", default_value_t = 300, value_parser = clap::value_parser!(u64).range(0..=600_000))]
+    #[arg(long, value_name = "MS", default_value_t = 300)]
     pub(crate) busy_after_ms: u64,
     /// A call still running after this long answers with a job id and carries on (1 or more; 0 was read as 1)
     #[arg(long, value_name = "MS", default_value_t = 15_000, value_parser = clap::value_parser!(u64).range(1..))]

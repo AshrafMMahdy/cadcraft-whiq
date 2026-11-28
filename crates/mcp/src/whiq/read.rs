@@ -164,6 +164,12 @@ fn walk_in<'a>(
             return Ok(false);
         }
         if expand
+            && let EntityKind::Insert(_) = &e.kind
+            && via.len() >= cadcraft_engine::doc::MAX_BLOCK_DEPTH
+        {
+            cadcraft_engine::doc::block_depth_hit();
+        }
+        if expand
             && let EntityKind::Insert(i) = &e.kind
             && via.len() < cadcraft_engine::doc::MAX_BLOCK_DEPTH
             && !via.iter().any(|b| b.eq_ignore_ascii_case(&i.block))
@@ -267,6 +273,7 @@ pub fn page(key: &str, items: Vec<Value>, from: usize, limit: usize) -> Map<Stri
     o.insert("total".into(), json!(total));
     o.insert("returned".into(), json!(part.len()));
     o.insert("offset".into(), json!(from));
+    o.insert("page_of".into(), json!(key));
     o.insert(key.into(), Value::Array(part));
     if next < total {
         o.insert("truncated".into(), json!(true));

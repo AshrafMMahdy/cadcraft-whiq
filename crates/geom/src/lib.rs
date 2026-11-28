@@ -11,6 +11,7 @@ mod bounds;
 mod curve;
 mod fillet;
 mod intersect;
+pub mod limits;
 mod mat;
 mod nurbs;
 pub mod region;

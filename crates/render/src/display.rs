@@ -99,12 +99,15 @@ impl DPrim {
 
 /// The opacity (0..=255) of a transparency percentage, which is clamped to 0..=90 first.
 pub fn alpha(transparency: u8) -> u8 {
+    if transparency > MAX_TRANSPARENCY {
+        cadcraft_geom::limits::hit("render.transparency", || "transparencies over 90 % were drawn at 90 %, AutoCAD's highest".into());
+    }
     let t = u32::from(transparency.min(MAX_TRANSPARENCY));
     u8::try_from((255 * (100 - t) + 50) / 100).unwrap_or(u8::MAX)
 }
 
 /// The most transparent an object can be, in percent.
-// AGREED LIMIT (owner, 2026-11-28): MAX_TRANSPARENCY: u8 = 90 — transparency over 90 % drawn as 90 % — why: item 26 rule 6, "Necessary limits - agreed" — necessary because AutoCAD's own maximum) |. [D23]
+// AGREED LIMIT (owner, 2026-11-28): MAX_TRANSPARENCY: u8 = 90 — transparency over 90 % drawn as 90 %; said in the answer's warnings when it is hit — why: item 26 rule 6, "Necessary limits - agreed" — necessary because it is AutoCAD's own highest transparency. [D23]
 pub const MAX_TRANSPARENCY: u8 = 90;
 
 impl DisplayList {

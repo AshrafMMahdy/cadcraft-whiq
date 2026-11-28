@@ -217,10 +217,14 @@ fn tool_value(r: Result<Reply, ToolError>) -> Value {
 /// here too, `answer_cap`): `rule` is (the tool, whether it only reads, the `continue_from` asked, the write root). A reading tool
 /// pages by size and a page that still does not fit is cut by structure, the whole answer in the write root; any other tool's
 /// answer lists 25 of a long list (the total and the file) and is cut the same way. A markdown answer is written from what is kept.
+/// The write root, for answers cut outside a call (a control tool's, an argument refusal): saved there too, never in the temp folder.
+static WRITE_ROOT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+
 fn answer(r: Result<Reply, ToolError>, rule: Option<(&str, bool, usize, Option<&Path>)>) -> Value {
     let cap = super::answer_cap::cap;
     let max = super::answer_cap::MAX_ANSWER_CHARS;
-    let (tool, dir) = rule.map_or(("answer", None), |(t, _, _, d)| (t, d));
+    let root = WRITE_ROOT.get().and_then(|r| r.as_deref());
+    let (tool, dir) = rule.map_or(("answer", root), |(t, _, _, d)| (t, d.or(root)));
     match r {
         Ok(reply) => {
             let mut sc = reply.value;
@@ -257,8 +261,10 @@ fn answer(r: Result<Reply, ToolError>, rule: Option<(&str, bool, usize, Option<&
             json!({"content": content, "structuredContent": sc, "isError": false})
         }
         Err(e) => {
-            // (an error is held to the rule too: a message can echo what the caller sent)
-            let sc = cap(json!({"error": e.to_value()}), tool, dir, "");
+            // (an error is held to the rule too: a message can echo what the caller sent; a changing tool's error lists as its answer
+            // does — 25 of an atomic edit's 101 results, with the total — item 26 blind review)
+            let ev = if rule.is_some_and(|(_, reads, _, _)| !reads) { super::answer_cap::listed(e.to_value(), tool, dir) } else { e.to_value() };
+            let sc = cap(json!({"error": ev}), tool, dir, "");
             let text = if super::answer_cap::answer_chars(&sc) < max && !sc.to_string().contains("result_truncated") {
                 e.text()
             } else {
@@ -321,6 +327,11 @@ impl Shared {
                 sc.insert("recovered_files_total".into(), json!(total));
                 sc.insert("recovered_files_note".into(), json!(format!("the first {} of {total}; server_status lists every recovered file", super::answer_cap::LISTED)));
             }
+        }
+        // (item 26 blind review: the answer with them is held to the rule again — 30 recovered files took a page to 136,661 characters)
+        if let Some(sc) = reply.pointer_mut("/result/structuredContent") {
+            let held = super::answer_cap::cap(sc.take(), "answer", self.config.settings.roots.write.as_deref(), "");
+            *sc = held;
         }
         if let Some(c) = reply.pointer_mut("/result/content").and_then(Value::as_array_mut) {
             let shown: Vec<&str> = paths.iter().take(super::answer_cap::LISTED).map(String::as_str).collect();
@@ -538,7 +549,9 @@ impl Shared {
                 j.handed_off = true;
             }
             return tool_value(
-                Ok(Reply::json(json!({"cancelled": true, "status": "cancelling", "job_id": job_name(b.job), "tool": b.tool, "retry_after_ms": 500,
+                Ok(Reply::json(json!({"cancelled": true, "status": "cancelling", "job_id": job_name(b.job), "tool": b.tool,
+                // AGREED LIMIT (owner, 2026-11-28): 500 ms — the retry time a cancel answers — why: item 26 rule 5 — arbitrary by agreement.
+                "retry_after_ms": 500,
                 "next_step": format!("it stops at its next safe point and keeps nothing; job_status with job_id \"{}\" then says cancelled", job_name(b.job))}))),
             );
         }
@@ -670,6 +683,7 @@ entities, layers, blocks, attributes), all or nothing. save_drawing keeps the ch
 
 /// Serve MCP on `input` / `output` until `input` closes.
 pub fn serve(config: Config, input: impl BufRead + Send + 'static, output: impl Write + Send + 'static) -> std::io::Result<()> {
+    let _ = WRITE_ROOT.set(config.settings.roots.write.clone());
     let found = find_recovered(&config.settings.roots);
     let shared = Arc::new(Shared {
         out: Mutex::new(Box::new(output)),
@@ -848,12 +862,26 @@ pub fn serve(config: Config, input: impl BufRead + Send + 'static, output: impl 
                             "list_jobs" => shared.list_jobs(),
                             _ => shared.job_status(&args),
                         };
+                        let mut r = r;
+                        // (item 26, B28: a tool name read as another is said)
+                        if name != asked
+                            && let Some(sc) = r.get_mut("structuredContent").and_then(Value::as_object_mut)
+                        {
+                            let w = sc.entry("warnings").or_insert_with(|| json!([]));
+                            if let Some(a) = w.as_array_mut() {
+                                a.insert(0, json!(format!("tool `{asked}` was read as `{name}`")));
+                            }
+                        }
                         shared.write(&json!({"jsonrpc": "2.0", "id": id, "result": r}));
                     }
                     Some(name) => {
                         let schema = defs.iter().find(|d| d["name"] == name.as_str()).map(|d| d["inputSchema"].clone()).unwrap_or(json!({}));
                         let obj = args.as_object().cloned().unwrap_or_default();
-                        let (mut fitted, warnings) = contract::normalize_args(&schema, &obj);
+                        let (mut fitted, mut warnings) = contract::normalize_args(&schema, &obj);
+                        // (item 26, B28: a tool name read as another — `plot` as export — is said, as GridCraft and DeckCraft say it)
+                        if name != asked {
+                            warnings.insert(0, format!("tool `{asked}` was read as `{name}`"));
+                        }
                         for k in contract::GLOBAL_ARGS {
                             if let Some(v) = obj.get(*k) {
                                 fitted.insert((*k).to_string(), v.clone());
@@ -861,7 +889,10 @@ pub fn serve(config: Config, input: impl BufRead + Send + 'static, output: impl 
                         }
                         // (item 26, rule 1: a wrong input is refused in words before anything runs)
                         if let Err(m) = contract::check_arguments(&name, &schema, &fitted) {
-                            let e = ToolError::new(code::INVALID_ARGUMENT, m, "send the argument as the tool's schema (tools/list) describes it");
+                            let mut e = ToolError::new(code::INVALID_ARGUMENT, m, "send the argument as the tool's schema (tools/list) describes it");
+                            if !warnings.is_empty() {
+                                e = e.with("warnings", json!(warnings));
+                            }
                             shared.write(&json!({"jsonrpc": "2.0", "id": id, "result": failure(&e)}));
                             continue;
                         }
@@ -1060,6 +1091,7 @@ fn submit(shared: &Arc<Shared>, work_tx: &mpsc::Sender<Work>, id: Value, name: &
 }
 
 fn handoff(shared: &Shared, id: Value, job: u64, name: &str, why: &str) {
+    // AGREED LIMIT (owner, 2026-11-28): 1,000 ms — the retry time a hand-off to a job answers — why: item 26 rule 5 — arbitrary by agreement.
     let v = json!({"job_id": job_name(job), "status": "running", "tool": name, "reason": why, "retry_after_ms": 1000,
         "next_step": format!("poll job_status with job_id \"{}\" until status is not \"running\"; the result will be there", job_name(job))});
     shared.write(&json!({"jsonrpc": "2.0", "id": id, "result": tool_value(Ok(Reply::json(v)))}));
@@ -1144,6 +1176,8 @@ fn worker_loop(shared: &Shared, rx: mpsc::Receiver<Work>) {
                     a["continue_from"] = json!(from);
                 }
                 let warnings = a.as_object_mut().and_then(|o| o.remove("__warnings"));
+                // (item 26 rule 5: what an earlier piece of work hit is not this call's)
+                let _ = cadcraft_geom::limits::take();
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| engine.call(&tool, &a, &ctx)));
                 let r = match r {
                     Ok(r) => r,
@@ -1177,15 +1211,27 @@ fn worker_loop(shared: &Shared, rx: mpsc::Receiver<Work>) {
                 let dir = shared.config.settings.roots.write.clone();
                 // the argument warnings go into the answer before the answer rule is applied (item 26: a list added after it could
                 // take the answer past the rule)
-                let r = match (r, warnings) {
-                    (Ok(mut reply), Some(Value::Array(w))) if !w.is_empty() => {
+                let mut w = match warnings {
+                    Some(Value::Array(w)) => w,
+                    _ => Vec::new(),
+                };
+                // (item 26 rule 5: the bounds this call hit are said in its answer)
+                w.extend(cadcraft_geom::limits::take().into_iter().map(Value::String));
+                let r = match r {
+                    _ if w.is_empty() => r,
+                    Ok(mut reply) => {
                         if !reply.value.is_object() {
                             reply.value = json!({"result": reply.value});
                         }
-                        reply.value["warnings"] = Value::Array(w);
+                        // (the tool's own warnings are kept: the argument warnings and the bounds come after them)
+                        match reply.value.get_mut("warnings") {
+                            Some(Value::Array(own)) => own.extend(w),
+                            _ => reply.value["warnings"] = Value::Array(w),
+                        }
                         Ok(reply)
                     }
-                    (r, _) => r,
+                    // (item 26 blind review: an error keeps the argument warnings too — "unknown argument `opps` (did you mean `ops`?)" was lost)
+                    Err(e) => Err(e.with("warnings", Value::Array(w))),
                 };
                 let result = answer(r, Some((&tool, reads(&tool), usize::try_from(from).unwrap_or(0), dir.as_deref())));
                 publish(shared, &engine);

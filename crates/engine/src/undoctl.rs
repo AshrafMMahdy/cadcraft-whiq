@@ -6,7 +6,7 @@
 use crate::{DocState, Snapshot};
 
 /// The most undo steps a drawing keeps; the oldest are dropped first.
-// AGREED LIMIT (owner, 2026-11-28): MAX_UNDO: usize = 2000 ("the oldest are dropped first") — the `undo` op and the session's history keep 2,000 steps — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E1]
+// AGREED LIMIT (owner, 2026-11-28): MAX_UNDO: usize = 2000 ("the oldest are dropped first") — the undo op and the session's history keep 2,000 steps — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E1]
 pub const MAX_UNDO: usize = 2000;
 /// The most marks a drawing keeps; the oldest are dropped first.
 // AGREED LIMIT (owner, 2026-11-28): MAX_MARKS: usize = 1000 — UNDO marks — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E2]

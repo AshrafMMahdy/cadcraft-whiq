@@ -233,7 +233,11 @@ fn foreign_xdata(kind: &str, tags: &[Tag]) -> Vec<RawTag> {
         i += 1 + len;
         let app = up(&first.str());
         let own = OWN_APPS.contains(&app.as_str()) || (app == "ACAD" && matches!(kind, "DIMENSION" | "DIMSTYLE"));
-        if app.is_empty() || own || out.len() + chunk.len() > MAX_XDATA_GROUPS {
+        if app.is_empty() || own {
+            continue;
+        }
+        if out.len() + chunk.len() > MAX_XDATA_GROUPS {
+            cadcraft_geom::limits::left_out("io.raw.xdata", "extended-data groups of one object (kept for the save)", MAX_XDATA_GROUPS);
             continue;
         }
         let mut depth = 0i32;
@@ -351,7 +355,11 @@ pub(crate) fn read(secs: &[SectionRef<'_>], d: &mut Drawing) {
     let mut f = Foreign::default();
     let mut kept: HashSet<String> = HashSet::new();
     for (i, (kind, _, t)) in objects.iter().enumerate() {
-        if memo.get(&i) != Some(&true) || f.objects.len() >= MAX_OBJECTS {
+        if memo.get(&i) != Some(&true) {
+            continue;
+        }
+        if f.objects.len() >= MAX_OBJECTS {
+            cadcraft_geom::limits::left_out("io.raw.objects", "objects CADCraft does not model (kept for the save)", MAX_OBJECTS);
             continue;
         }
         let Some(h) = head(t).handle.and_then(|h| handle(&h)) else { continue };
@@ -420,8 +428,12 @@ pub(crate) fn read(secs: &[SectionRef<'_>], d: &mut Drawing) {
         f.class_order = class_order;
     }
     for (kind, _, t) in &classes {
-        if kind == "CLASS" && val(t, 1).is_some_and(|n| types.contains(&up(&n))) && f.classes.len() < MAX_OBJECTS {
-            f.classes.push(t.iter().map(raw).collect());
+        if kind == "CLASS" && val(t, 1).is_some_and(|n| types.contains(&up(&n))) {
+            if f.classes.len() < MAX_OBJECTS {
+                f.classes.push(t.iter().map(raw).collect());
+            } else {
+                cadcraft_geom::limits::left_out("io.raw.classes", "classes of the file (kept for the save)", MAX_OBJECTS);
+            }
         }
     }
     // The roles of the handles kept data refers to.
@@ -449,6 +461,9 @@ pub(crate) fn read(secs: &[SectionRef<'_>], d: &mut Drawing) {
     }
     // The data store (ACDSDATA): the ACIS geometry of solids, regions and bodies from 2013 on.
     if let Some(ds) = secs.iter().find(|s| s.name.eq_ignore_ascii_case("ACDSDATA")) {
+        if ds.tags.len() > MAX_DATA_STORE_GROUPS {
+            cadcraft_geom::limits::left_out("io.raw.data_store", "group codes of the solids' data store (ACDSDATA, kept for the save)", MAX_DATA_STORE_GROUPS);
+        }
         f.data_store = ds.tags.iter().take(MAX_DATA_STORE_GROUPS).map(raw).collect();
     }
     if !f.is_empty() {
@@ -510,7 +525,11 @@ fn retained_objects(
             if let Some(&known) = retained.get(&current) {
                 break known;
             }
-            if path.contains(&current) || path.len() >= MAX_DEPTH {
+            if path.contains(&current) {
+                break false;
+            }
+            if path.len() >= MAX_DEPTH {
+                cadcraft_geom::limits::left_out("io.raw.depth", "objects owned through chains deeper than 64 (not kept for the save)", MAX_DEPTH);
                 break false;
             }
             path.push(current);
@@ -932,7 +951,11 @@ pub(crate) fn finish(tags: &mut Vec<Tag>, d: &Drawing) {
             if let Some(&v) = alive_memo.get(&cur) {
                 break v;
             }
-            if path.contains(&cur) || path.len() >= MAX_DEPTH {
+            if path.contains(&cur) {
+                break false;
+            }
+            if path.len() >= MAX_DEPTH {
+                cadcraft_geom::limits::left_out("io.raw.depth", "objects owned through chains deeper than 64 (not kept for the save)", MAX_DEPTH);
                 break false;
             }
             path.push(cur.clone());

@@ -79,6 +79,7 @@ pub(crate) fn from_polyline(tags: &[Tag], pl: LwPolyline) -> Option<EntityKind> 
             1000 if t.str().trim() == "LOOP" => {
                 loops.extend(cur.take());
                 if loops.len() >= MAX_REGION_LOOPS {
+                    cadcraft_geom::limits::left_out("io.region.loops", "loops of one region", MAX_REGION_LOOPS);
                     break;
                 }
                 cur = Some(HatchLoop { vertices: Vec::new(), outer: false, sources: Vec::new() });
@@ -91,11 +92,13 @@ pub(crate) fn from_polyline(tags: &[Tag], pl: LwPolyline) -> Option<EntityKind> 
                 expect_flag = false;
             }
             1010 => {
-                if let Some(l) = cur.as_mut()
-                    && total < MAX_VERTICES
-                {
-                    l.vertices.push(PolyVertex::new(Vec2::new(t.f64(), 0.0)));
-                    total += 1;
+                if let Some(l) = cur.as_mut() {
+                    if total < MAX_VERTICES {
+                        l.vertices.push(PolyVertex::new(Vec2::new(t.f64(), 0.0)));
+                        total += 1;
+                    } else {
+                        cadcraft_geom::limits::left_out("io.region.vertices", "vertices of one region", MAX_VERTICES);
+                    }
                 }
             }
             1020 => {

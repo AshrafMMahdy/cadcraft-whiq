@@ -44,9 +44,11 @@ fn model_space_pdf_uses_the_device_margins() {
     assert!((r[0] - 20.0 * mm).abs() < 0.01 && (r[1] - 20.0 * mm).abs() < 0.01, "{r:?}");
     let (w, h) = (r[2].min(r[3]), r[2].max(r[3]));
     assert!((w - 170.0 * mm).abs() < 0.01 && (h - 257.0 * mm).abs() < 0.01, "{r:?}");
-    // Hostile margins are ignored.
+    // WHIQ (item 26 rule 1): hostile margins are refused in words (they were ignored and the plain clip used).
+    let _ = plain;
     for bad in [json!([1e9, 0, 0, 0]), json!([1, 2, 3]), json!("wide"), json!([f64::NAN, 1, 1, 1])] {
-        assert_eq!(clip(&pdf_doc(&d, json!({"margins": bad}))), plain, "{bad}");
+        let r = plotter::plot(&d, &Space::Model, &json!({"compress": false, "margins": bad}));
+        assert!(r.is_err_and(|e| e.to_string().contains("`margins` must be")), "{bad}");
     }
 }
 

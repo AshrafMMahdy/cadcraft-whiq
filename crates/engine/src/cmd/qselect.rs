@@ -26,8 +26,13 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 /// Most entities this command looks at (a hostile drawing can be huge).
-// AGREED LIMIT (owner, 2026-11-28): MAX_SCAN = 2_000_000 (take) — QSELECT / SELECTSIMILAR look at the first 2 M objects of a space — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E27]
+// AGREED LIMIT (owner, 2026-11-28): MAX_SCAN = 2_000_000 (take) — QSELECT / SELECTSIMILAR look at the first 2 M objects of a space; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E27]
 const MAX_SCAN: usize = 2_000_000;
+
+/// QSELECT / SELECTSIMILAR looked at the first [`MAX_SCAN`] objects of a space only: said (item 26 rule 5).
+pub(crate) fn scan_hit() {
+    cadcraft_geom::limits::hit("engine.select.scan", || "QSELECT / SELECTSIMILAR looked at the first 2,000,000 objects of the space only: objects after them were not selected".into());
+}
 
 /// The comparison operators QSELECT supports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,6 +225,9 @@ fn candidates(s: &Session, p: &Value) -> Result<Vec<Handle>> {
         return Ok(s.selection());
     }
     let space = s.space();
+    if s.doc()?.space(&space).is_some_and(|st| st.len() > MAX_SCAN) {
+        scan_hit();
+    }
     Ok(s.doc()?.space(&space).map(|st| st.iter().take(MAX_SCAN).map(|e| e.handle).collect()).unwrap_or_default())
 }
 

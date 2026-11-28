@@ -17,7 +17,7 @@ use super::{CommandSpec, bad, point_req, size_param, str_param};
 use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Caps for hostile parameters.
-// AGREED LIMIT (owner, 2026-11-28): MAX_ROWS = 2000, MAX_COLS = 200; cols.clamp(1, MAX_COLS); rows.clamp(…, MAX_ROWS); take(MAX_ROWS), take(MAX_COLS) — TABLE: rows/columns asked past these are silently cut (one path refuses at 132) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E14]
+// AGREED LIMIT (owner, 2026-11-28): MAX_ROWS = 2000, MAX_COLS = 200; cols.clamp(1, MAX_COLS); rows.clamp(…, MAX_ROWS); take(MAX_ROWS), take(MAX_COLS) — TABLE: rows or columns past these, given or in cells, are refused in words — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E14]
 const MAX_ROWS: usize = 2000;
 const MAX_COLS: usize = 200;
 
@@ -114,6 +114,12 @@ pub fn make_table(
 
 fn run_table(s: &mut Session, p: &Value) -> Result<Value> {
     let at = point_req("table", p, "at")?;
+    // (item 26 rule 1, E14: cells past the most rows or columns are refused, not cut)
+    if let Some(rows) = p.get("cells").and_then(Value::as_array)
+        && (rows.len() > MAX_ROWS || rows.iter().any(|r| r.as_array().is_some_and(|a| a.len() > MAX_COLS)))
+    {
+        return Err(bad("table", format!("`cells` holds at most {MAX_ROWS} rows of at most {MAX_COLS} columns")));
+    }
     let cells: Vec<Vec<String>> = p
         .get("cells")
         .and_then(Value::as_array)

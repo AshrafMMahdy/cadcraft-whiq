@@ -438,6 +438,8 @@ impl SelectMode {
     pub fn push(&mut self, p: Vec2) -> bool {
         if p.is_finite() && self.pts.len() < MAX_MODE_POINTS {
             self.pts.push(p);
+        } else if p.is_finite() {
+            cadcraft_geom::limits::left_out("engine.select.points", "points of one fence or polygon selection (not used)", MAX_MODE_POINTS);
         }
         self.is_box() && self.pts.len() >= 2
     }

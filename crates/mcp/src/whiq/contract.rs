@@ -212,7 +212,8 @@ const ARG_SYNONYMS: &[(&str, &[&str])] = &[
 pub fn type_matches(t: &str, v: &Value) -> bool {
     match t {
         "string" => v.is_string(),
-        "integer" => v.as_f64().is_some_and(|f| f.fract() == 0.0),
+        // (item 26 blind review: a whole number the tools read — 1e300 passed and was read as the default)
+        "integer" => v.is_i64() || v.is_u64(),
         "number" => v.is_number(),
         "boolean" => v.is_boolean(),
         "array" => v.is_array(),
@@ -465,11 +466,15 @@ pub fn trim_result(v: Value, max: usize) -> Value {
             };
             let rest = size(&Value::Object(o.clone()));
             let total = items.len();
-            let kept = fit_items(&items, max.saturating_sub(rest + 512));
-            if kept == 0 {
+            // (item 26 blind review: a page that names its own list — `page_of` — pages only that list: another list in it, cut with the page's
+            // offset, repeated the same texts and could never be reached; it is left for the answer rule to cut by structure, saved whole)
+            if o.get("page_of").and_then(Value::as_str).is_some_and(|p| p != key) {
                 o.insert(key, Value::Array(items));
                 return Value::Object(o);
             }
+            // (item 26 blind review: one item larger than the page is kept — the answer rule then cuts it by structure and saves it whole —
+            // so continue_from moves on by one; with none kept the whole page went on, was cut to 50 items and named 500 as next)
+            let kept = fit_items(&items, max.saturating_sub(rest + 512)).max(1).min(total);
             o.insert(key.clone(), Value::Array(items.into_iter().take(kept).collect()));
             o.insert("truncated".into(), json!(true));
             o.insert("returned".into(), json!(kept));

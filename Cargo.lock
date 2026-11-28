@@ -765,6 +765,7 @@ name = "cadcraft-mcp"
 version = "0.14.0"
 dependencies = [
  "cadcraft-engine",
+ "cadcraft-geom",
  "cadcraft-io",
  "cadcraft-render",
  "chrono",

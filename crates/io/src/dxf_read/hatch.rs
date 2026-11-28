@@ -5,8 +5,8 @@ pub(super) fn hatch(tags: &[Tag], t: &T) -> Option<EntityKind> {
     let (origin, background) = hatch_xdata(tags);
     let pattern = t.s(2).unwrap_or_else(|| "SOLID".into());
     let solid = t.i(70).unwrap_or(0) == 1;
-    // AGREED LIMIT (owner, 2026-11-28): loops clamp(0, 100_000); edges/vertices clamp(0, 1_000_000); spline knots clamp(0, 100_000); MAX_HATCH_SOURCES = 4096; MAX_PATTERN_LINES = 1024; MAX_PATTERN_DASHES = 256 — parts of a hatch past these counts are dropped on read — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D6]
-    let n_loops = t.i(91).unwrap_or(0).clamp(0, 100_000) as usize;
+    // AGREED LIMIT (owner, 2026-11-28): loops clamp(0, 100_000); edges/vertices clamp(0, 1_000_000); spline knots clamp(0, 100_000); MAX_HATCH_SOURCES = 4096; MAX_PATTERN_LINES = 1024; MAX_PATTERN_DASHES = 256 — parts of a hatch past these counts are dropped on read; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D6]
+    let n_loops = crate::held_count(t.i(91).unwrap_or(0), 100_000, "io.hatch.loops", "boundary loops of one hatch");
     let mut loops = Vec::new();
     // Walk the boundary data after the 91 tag.
     let start = tags.iter().position(|x| x.code == 91).map(|i| i + 1)?;
@@ -60,7 +60,7 @@ fn polyline_boundary(tags: &[Tag], index: &mut usize) -> Option<Vec<PolyVertex>>
     let get = |i: usize| tags.get(i);
     let has_bulge = get(*index).filter(|tag| tag.code == 72).map(Tag::i64).unwrap_or(0) != 0;
     seek_code(tags, index, 93);
-    let count = get(*index)?.i64().clamp(0, 1_000_000) as usize;
+    let count = crate::held_count(get(*index)?.i64(), 1_000_000, "io.hatch.vertices", "vertices of one hatch boundary");
     *index += 1;
     let mut vertices = Vec::new();
     for _ in 0..count {
@@ -80,7 +80,7 @@ fn polyline_boundary(tags: &[Tag], index: &mut usize) -> Option<Vec<PolyVertex>>
 fn edge_boundary(tags: &[Tag], index: &mut usize) -> Option<Vec<PolyVertex>> {
     let get = |i: usize| tags.get(i);
     seek_code(tags, index, 93);
-    let count = get(*index)?.i64().clamp(0, 1_000_000) as usize;
+    let count = crate::held_count(get(*index)?.i64(), 1_000_000, "io.hatch.edges", "edges of one hatch boundary");
     *index += 1;
     let mut vertices = Vec::new();
     for _ in 0..count {
@@ -174,9 +174,9 @@ fn spline_edge(tags: &[Tag], index: &mut usize, vertices: &mut Vec<PolyVertex>) 
     let mut degree = 3;
     let (mut knot_count, mut control_count) = (0, 0);
     while let Some(tag) = get(*index).filter(|tag| matches!(tag.code, 94 | 73 | 74 | 95 | 96)) {
-        let count = tag.i64().clamp(0, 100_000) as usize;
+        let count = if tag.code == 94 { 0 } else { crate::held_count(tag.i64(), 100_000, "io.hatch.spline_counts", "knots or control points of one hatch spline edge") };
         match tag.code {
-            94 => degree = count.clamp(1, 10), // (AutoCAD's highest spline degree, as the SPLINE reader: item 26, D4)
+            94 => degree = crate::held_degree(tag.i64()), // (AutoCAD's highest spline degree, as the SPLINE reader: item 26, D4)
             95 => knot_count = count,
             96 => control_count = count,
             _ => {}
@@ -199,7 +199,7 @@ fn spline_edge(tags: &[Tag], index: &mut usize, vertices: &mut Vec<PolyVertex>) 
     }
     let mut fit = Vec::new();
     if get(*index).is_some_and(|tag| tag.code == 97) {
-        let count = get(*index).map(Tag::i64).unwrap_or(0).clamp(0, 100_000) as usize;
+        let count = crate::held_count(get(*index).map(Tag::i64).unwrap_or(0), 100_000, "io.hatch.fit", "fit points of one hatch spline edge");
         *index += 1;
         while fit.len() < count && get(*index).is_some_and(|tag| tag.code == 11) {
             fit.push(Vec2::new(edge_value(tags, *index), edge_value(tags, *index + 1)));
@@ -232,7 +232,7 @@ fn boundary_sources(tags: &[Tag], index: &mut usize) -> Vec<Handle> {
         if get(*index).is_none_or(|tag| tag.code != 97) {
             break;
         }
-        let count = get(*index).map(Tag::i64).unwrap_or(0).clamp(0, MAX_HATCH_SOURCES as i64) as usize;
+        let count = crate::held_count(get(*index).map(Tag::i64).unwrap_or(0), MAX_HATCH_SOURCES, "io.hatch.sources", "boundary objects of one hatch loop (its associativity)");
         *index += 1;
         if get(*index).is_some_and(|tag| !matches!(tag.code, 330 | 92 | 75)) {
             continue;
@@ -273,6 +273,7 @@ fn pattern_definition(tags: &[Tag], scale: f64, angle: f64, origin: Vec2) -> Vec
         match (x.code, cur) {
             (53, _) => {
                 if raw.len() >= MAX_PATTERN_LINES {
+                    cadcraft_geom::limits::left_out("io.hatch.pattern_lines", "pattern line families of one hatch", MAX_PATTERN_LINES);
                     break;
                 }
                 raw.push((x.f64(), Vec2::ZERO, Vec2::ZERO, Vec::new()));
@@ -285,6 +286,8 @@ fn pattern_definition(tags: &[Tag], scale: f64, angle: f64, origin: Vec2) -> Vec
             (49, Some(l)) => {
                 if l.3.len() < MAX_PATTERN_DASHES {
                     l.3.push(x.f64());
+                } else {
+                    cadcraft_geom::limits::left_out("io.hatch.pattern_dashes", "dashes of one hatch pattern line", MAX_PATTERN_DASHES);
                 }
             }
             _ => break,

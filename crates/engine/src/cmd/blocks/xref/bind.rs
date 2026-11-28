@@ -37,7 +37,7 @@ fn bound_name(d: &Drawing, sym: Sym, key: &str, rest: &str, insert: bool) -> Str
     if insert {
         return rest;
     }
-    (0..10_000).map(|n| format!("{key}${n}${rest}")).find(|c| !taken(d, sym, c)).unwrap_or_else(|| format!("{key}$${rest}"))
+    crate::cmd::free_name(0, |n| format!("{key}${n}${rest}"), |c| taken(d, sym, c))
 }
 
 /// Every table's symbol names, for one table at a time.

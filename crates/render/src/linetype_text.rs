@@ -19,7 +19,7 @@ use cadcraft_fonts::{Shaped, TextFont, TextParams};
 use cadcraft_geom::Vec2;
 
 /// Upper bound on the texts drawn along one run (hostile scales; `apply` caps the dashes).
-// AGREED LIMIT (owner, 2026-11-28): MAX_TEXTS = 10_000 — texts in a complex linetype past 10,000 per run not drawn — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D35]
+// AGREED LIMIT (owner, 2026-11-28): MAX_TEXTS = 10_000 — texts in a complex linetype past 10,000 per run not drawn; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D35]
 const MAX_TEXTS: usize = 10_000;
 
 /// One text element of the pattern, shaped once at the origin.
@@ -55,6 +55,9 @@ pub fn texts(d: &Drawing, pts: &[Vec2], lt: &Linetype, scale: f64, min_pattern: 
     'repeats: while base <= len {
         for el in &elements {
             let s = base + el.at;
+            if out.len() >= MAX_TEXTS && s <= len + 1e-9 {
+                cadcraft_geom::limits::left_out("render.linetype.texts", "texts or shapes of a complex linetype along one object (not drawn)", MAX_TEXTS);
+            }
             if s > len + 1e-9 || out.len() >= MAX_TEXTS {
                 break 'repeats;
             }

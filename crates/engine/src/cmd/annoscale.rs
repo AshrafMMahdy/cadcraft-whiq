@@ -51,7 +51,7 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 /// The most objects one command call reports scales for.
-// AGREED LIMIT (owner, 2026-11-28): MAX_REPORTED = 1000 (take) — scales reported for 1,000 objects — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E9]
+// AGREED LIMIT (owner, 2026-11-28): MAX_REPORTED = 1000 (take) — scales reported for 1,000 objects; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [E9]
 const MAX_REPORTED: usize = 1000;
 
 fn scale_json(sc: &AnnoScale) -> Value {
@@ -155,6 +155,11 @@ fn annotative_targets(s: &Session, p: &Value, cmd: &str) -> Result<(Vec<Handle>,
 }
 
 fn objects_json(d: &Drawing, hs: &[Handle]) -> Value {
+    if hs.len() > MAX_REPORTED {
+        cadcraft_geom::limits::hit("engine.annoscale.reported", || {
+            format!("the scales of {} objects are listed; the command applied to all {} of them", MAX_REPORTED, hs.len())
+        });
+    }
     json!(
         hs.iter()
             .take(MAX_REPORTED)

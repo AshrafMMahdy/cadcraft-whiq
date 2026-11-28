@@ -41,7 +41,7 @@ pub struct SaveOptions {
 
 /// The version a drawing is saved in when none is asked for: the version of the file it was
 /// read from (`$ACADVER`, the nearest one CADCraft writes), and 2018 for a new drawing.
-// AGREED LIMIT (owner, 2026-11-28): save_version: the file's $ACADVER, the nearest version written (R12–R14 → 2000), unwrap_or_default() = 2018; DWG: v.max(Version::R2004) — a save or export without `version` keeps the source version, except R12/R13/R14 files bec… — why: item 26 rule 6, "Necessary limits - agreed" — necessary because CADCraft writes 2000+ only); the 2000→2004 bump is an unagreed default |. [D11]
+// AGREED LIMIT (owner, 2026-11-28): save_version: the file's $ACADVER, the nearest version written (R12–R14 → 2000), unwrap_or_default() = 2018; DWG: v.max(Version::R2004) — a save or export without version keeps the source version (R12–R14 files become 2000), a DWG at least 2004; the export answer says the version written — why: item 26 rule 4, "Defaults - agreed" — necessary because CADCraft writes 2000 and later only, and R2000 DWG has no true colours, transparency, table styles or gradients. [D11]
 pub fn save_version(d: &Drawing) -> Version {
     d.header.get("ACADVER").and_then(cadcraft_doc::HVal::as_str).and_then(Version::for_acadver).unwrap_or_default()
 }
@@ -64,6 +64,25 @@ pub use cadcraft_dwg::Limits as DwgLimits;
 
 /// Read a drawing; the format comes from the content (DXF ASCII/binary, DWG) or the name
 /// (SVG and gzip-compressed SVGZ).
+/// A count read from a file, held to `max`; past it the rest is left out, and said (item 26 rule 5).
+pub(crate) fn held_count(n: i64, max: usize, key: &'static str, what: &'static str) -> usize {
+    let max_i = i64::try_from(max).unwrap_or(i64::MAX);
+    if n > max_i {
+        cadcraft_geom::limits::left_out(key, what, max);
+    }
+    usize::try_from(n.clamp(0, max_i)).unwrap_or(0)
+}
+
+/// A spline degree read from a file, held to 1–10 as AutoCAD; a higher one is said (item 26 rule 5, the blind review's 16).
+pub(crate) fn held_degree(n: i64) -> usize {
+    if n > 10 {
+        cadcraft_geom::limits::hit("io.spline_degree", || {
+            "splines (or hatch spline edges) of degree over 10 were read as degree 10, AutoCAD's highest: they are drawn and measured as a different curve".into()
+        });
+    }
+    usize::try_from(n.clamp(1, 10)).unwrap_or(3)
+}
+
 pub fn read(bytes: &[u8], name: impl AsRef<Path>) -> Result<Drawing> {
     read_limited(bytes, name, cadcraft_dwg::Limits::DEFAULT)
 }
@@ -76,7 +95,10 @@ pub fn read_limited(bytes: &[u8], name: impl AsRef<Path>, limits: DwgLimits) -> 
         let c = cadcraft_dwg::dwg_to_dxf_read(bytes, limits).map_err(IoError::Format)?;
         let mut d = dxf_read::read(&c.dxf).map_err(|e| IoError::Format(format!("{e} (in the DXF converted from this DWG)")))?;
         drop(c.dxf);
+        // (item 26 blind review: the DXF reader's own notes — a block array read short — are kept beside the bridge's)
+        let own = std::mem::take(&mut d.read_notes);
         d.read_notes = c.notes;
+        d.read_notes.extend(own);
         mtext_contents(&mut d, c.mtext);
         return Ok(d);
     }
@@ -125,6 +147,11 @@ pub fn write(d: &Drawing, name: impl AsRef<Path>) -> Result<Vec<u8>> {
 
 /// Like [`write`], with the DXF/DWG version and binary DXF chosen by `opts`. Binary applies to
 /// DXF only; asking for it with another format is an error.
+/// The version [`write_with`] writes: the one asked for, else the drawing's ([`save_version`]); a DWG at least 2004.
+pub fn written_version(d: &Drawing, dwg: bool, asked: Option<Version>) -> Version {
+    asked.unwrap_or_else(|| if dwg { save_version(d).max(Version::R2004) } else { save_version(d) })
+}
+
 pub fn write_with(d: &Drawing, name: impl AsRef<Path>, opts: &SaveOptions) -> Result<Vec<u8>> {
     let name = name.as_ref();
     let version = opts.version.unwrap_or_else(|| save_version(d));
@@ -141,7 +168,7 @@ pub fn write_with(d: &Drawing, name: impl AsRef<Path>, opts: &SaveOptions) -> Re
         // one, at least 2004: R2000 DWG has no true colours, transparency, table styles or
         // gradients, so a drawing from an R2000 DXF doesn't lose them by default.
         Some(Format::Dwg) if !opts.binary => {
-            let version = opts.version.unwrap_or_else(|| version.max(Version::R2004));
+            let version = written_version(d, true, opts.version);
             cadcraft_dwg::dxf_to_dwg_as(dxf_write::dwg_bridge(d, version).as_bytes(), version.code()).map_err(IoError::Format)
         }
         _ if opts.binary => Err(IoError::Format(format!("binary output is for DXF files, not `{}`", ext(name)))),

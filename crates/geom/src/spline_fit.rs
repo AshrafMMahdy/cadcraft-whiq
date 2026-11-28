@@ -94,7 +94,7 @@ impl FitOptions {
 
 /// Fit points above this count are always interpolated: the approximation search solves dense
 /// systems the size of the point count several times.
-// AGREED LIMIT (owner, 2026-11-28): MAX_APPROX_POINTS = 300, MAX_INTERP_POINTS = 4_096 ("more points use them as control points instead"), MAX_KINK_POINTS = 20_000 — a fit-point spline of more than 4,096 points is built with its fit points as control points (a di… — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D64]
+// AGREED LIMIT (owner, 2026-11-28): MAX_APPROX_POINTS = 300, MAX_INTERP_POINTS = 4_096 ("more points use them as control points instead"), MAX_KINK_POINTS = 20_000 — a fit-point spline of more than 4,096 points is built with its fit points as control points (a different curve); said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D64]
 const MAX_APPROX_POINTS: usize = 300;
 
 /// Fit points above this count are not interpolated: interpolation solves a dense system the size
@@ -255,6 +255,9 @@ fn open_fit(fit: &[Vec2], opts: FitOptions) -> Spline {
         s
     };
     if n > MAX_INTERP_POINTS {
+        crate::limits::hit("geom.spline_fit", || {
+            "fit-point splines of more than 4,096 fit points were built with their fit points as control points: the curve passes near them, not through them".into()
+        });
         return through_control();
     }
     interpolate(fit, &u, d0, d1).unwrap_or_else(through_control)
@@ -637,6 +640,11 @@ fn closed_fit(fit: &[Vec2], kind: KnotParam, tol: f64) -> Spline {
     };
     let p = 3;
     // The open fallback runs through n + 1 points, so above the cap it does not interpolate.
+    if n > MAX_INTERP_POINTS {
+        crate::limits::hit("geom.spline_fit", || {
+            "fit-point splines of more than 4,096 fit points were built with their fit points as control points: the curve passes near them, not through them".into()
+        });
+    }
     if n < p || n > MAX_INTERP_POINTS {
         return fallback(&pts);
     }

@@ -312,3 +312,16 @@ pub(crate) fn targets(s: &Session, p: &Value) -> Result<Vec<Handle>> {
 pub(crate) fn ok() -> Result<Value> {
     Ok(Value::Null)
 }
+
+/// The first name `name(i)`, for i = `first`, `first + 1`, …, that `taken` does not hold. WHIQ (item 26, E35): no count — the names
+/// taken are finite, so a free one is always found (past 10,000 the search ended on a name that might clash).
+pub(crate) fn free_name(first: usize, name: impl Fn(usize) -> String, taken: impl Fn(&str) -> bool) -> String {
+    let mut i = first;
+    loop {
+        let n = name(i);
+        if !taken(&n) {
+            return n;
+        }
+        i += 1;
+    }
+}

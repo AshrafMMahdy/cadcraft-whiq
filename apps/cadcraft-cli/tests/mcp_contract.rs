@@ -960,7 +960,9 @@ fn item26_the_answer_rule_and_wrong_input_refused() {
     assert!(raw["structuredContent"].to_string().encode_utf16().count() <= 131_072, "a markdown page is within the rule");
     assert!(raw["structuredContent"]["markdown"].as_str().is_some_and(|m| m.contains("T0000")), "the markdown is of the page kept");
     let raw = m.call_raw("read_drawing", json!({"section": "text", "layer": "Q".repeat(200_000), "space": "Z".repeat(200_000)}));
-    assert!(raw.to_string().encode_utf16().count() <= 2 * 131_072 + 4096, "an error is within the rule: {}", raw.to_string().len());
+    // (the blind review's 15: the structured answer and the text block are each held to the rule)
+    assert!(raw["structuredContent"].to_string().encode_utf16().count() <= 131_072, "an error is within the rule: {}", raw["structuredContent"].to_string().len());
+    assert!(raw["content"][0]["text"].as_str().unwrap_or("").encode_utf16().count() <= 131_072, "an error's text block is within the rule");
     // Wrong input: a number as text, an enum value that is not one, a limit of 0, max_bytes (no argument any more) — refused in words.
     let refused = |m: &mut Mcp, args: Value, words: &str| {
         let raw = m.call_raw("read_drawing", args);
@@ -987,3 +989,79 @@ fn item26_the_answer_rule_and_wrong_input_refused() {
     let raw = m.call_raw("roundtrip_check", json!({"version": "2019"}));
     assert!(raw.to_string().contains("unknown version `2019`"), "{raw}");
 }
+
+/// WHIQ item 26, from the blind review: a page with one item larger than a page skips nothing; wrong op fields are refused; a
+/// failed op of a non-atomic edit is named; warnings survive an error; a bound hit is said; defaults are said.
+#[test]
+fn item26_review_paging_refusals_bounds_and_defaults() {
+    let mut m = Mcp::start("item26r", &[]);
+    m.call("new_drawing", json!({"metric": true}));
+    // (4) one 200,000-character MTEXT among 600 texts: paging reads every text once.
+    let mut ops = vec![json!({"op": "add", "type": "mtext", "at": [0, -100], "text": "M".repeat(200_000), "height": 2, "width": 100})];
+    ops.extend((0..600).map(|i| json!({"op": "add", "type": "text", "at": [i * 10, 0], "text": format!("T{i:04}"), "height": 2})));
+    m.call("edit", json!({"ops": ops}));
+    let mut seen = std::collections::BTreeSet::new();
+    let mut from = 0u64;
+    for _ in 0..1000 {
+        let sc = m.call_raw("read_drawing", json!({"section": "text", "continue_from": from}))["structuredContent"].clone();
+        assert!(sc.to_string().encode_utf16().count() <= 131_072, "a page is within the rule");
+        for t in sc["texts"].as_array().unwrap() {
+            if let Some(k) = t["text"].as_str().filter(|x| x.len() == 5 && x.starts_with('T')) {
+                assert!(seen.insert(k.to_string()), "text {k} came twice");
+            }
+        }
+        match sc["continue_from"].as_u64() {
+            Some(n) => {
+                assert!(n > from, "continue_from moves on");
+                from = n;
+            }
+            None => break,
+        }
+    }
+    assert_eq!(seen.len(), 600, "every text read once, past the large one");
+    // (5) an op field of the wrong type is refused, not read as its default.
+    let e = m.error("edit", json!({"ops": [{"op": "layer", "action": 7, "name": "X"}]}));
+    assert!(e.to_string().contains("action"), "{e}");
+    let e = m.error("edit", json!({"ops": [{"op": "block", "action": "delete", "name": "B1", "references": "no"}]}));
+    assert!(e.to_string().contains("references"), "{e}");
+    // (7) a non-atomic edit names the op that failed.
+    let r = m.call("edit", json!({"atomic": false, "ops": [{"op": "add", "type": "line", "points": [[0, 0], [1, 0]]}, {"op": "set_text", "handle": "FFFFFF", "text": "x"}]}));
+    assert_eq!(r["failed"], 1, "{r}");
+    assert_eq!(r["failed_ops"][0]["op"], "set_text", "{r}");
+    assert_eq!(r["failed_ops"][0]["index"], 1, "{r}");
+    // (8) an error keeps the argument warnings; a tool name read as another is said.
+    let e = m.error("edit", json!({"opps": []}));
+    assert!(e["warnings"].to_string().contains("did you mean `ops`"), "{e}");
+    let r = m.call("status", json!({}));
+    assert!(r["warnings"].to_string().contains("tool `status` was read as `server_status`"), "{r}");
+    // (1) a system variable outside its range is refused in words, not held to it.
+    let e = m.error("edit", json!({"ops": [{"op": "command", "command": "setvar", "params": {"name": "MAXARRAY", "value": 5}}]}));
+    assert!(e.to_string().contains("MAXARRAY takes 100 to 10000000"), "{e}");
+    // (6) a wrong PDF option is refused.
+    let e = m.error("export", json!({"path": "a.pdf", "scale": 0}));
+    assert!(e.to_string().contains("`scale` must be a number above 0"), "{e}");
+    let e = m.error("export", json!({"path": "a.pdf", "window": [[0, 0]]}));
+    assert!(e.to_string().contains("`window` must be"), "{e}");
+    // (11) the defaults an export used are said.
+    let r = m.call("export", json!({"path": "a.pdf"}));
+    assert!(r["saved"][0]["paper"].is_string() && r["saved"][0]["paper_default_used"].is_string(), "{r}");
+    let r = m.call("export", json!({"path": "a.dxf"}));
+    assert_eq!(r["saved"][0]["version"], "2018", "{r}");
+    let r = m.call("export", json!({"path": "a.svg"}));
+    assert_eq!(r["saved"][0]["width_default_used"], 1600, "{r}");
+    // (rule 5) block references nested deeper than 16: the answers that leave them out say so.
+    let mut h = m.call("edit", json!({"ops": [{"op": "add", "type": "line", "points": [[0, 0], [10, 0]]}]}))["results"][0]["result"]["handles"].clone();
+    for i in 0..18 {
+        let r = m.call("edit", json!({"ops": [{"op": "block", "action": "define", "name": format!("N{i}"), "base": [0, 0], "handles": h}, {"op": "block", "action": "insert", "name": format!("N{i}"), "at": [0, 0]}]}));
+        let ins = &r["results"][1]["result"];
+        h = if ins["handles"].is_array() { ins["handles"].clone() } else { json!([ins["handle"]]) };
+    }
+    let r = m.call("read_drawing", json!({"section": "entities", "type": "line"}));
+    assert!(r["warnings"].to_string().contains("nested more than 16 levels deep"), "{r}");
+    let r = m.call("render_preview", json!({"format": "svg"}));
+    assert!(r["warnings"].to_string().contains("nested more than 16 levels deep"), "{r}");
+    // A call that hits no bound says none (what the last call hit is not carried over).
+    let r = m.call("read_drawing", json!({"section": "layers"}));
+    assert!(!r["warnings"].to_string().contains("nested more than 16"), "{r}");
+}
+
