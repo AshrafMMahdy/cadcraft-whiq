@@ -35,8 +35,9 @@ pub struct Bucket {
 }
 
 fn r3(x: f64) -> f64 {
+    // (item 26, C15: a figure that is not a number is answered as null, never as 0)
     if !x.is_finite() {
-        return 0.0;
+        return f64::NAN;
     }
     let v = (x * 1000.0).round() / 1000.0;
     if v == 0.0 { 0.0 } else { v }
@@ -469,6 +470,9 @@ pub fn scale_hint(d: &Drawing, ctx: &Ctx) -> Result<Value, ToolError> {
     let h = &d.header;
     let num = |k: &str| h.get(k).map(|_| r3(h.f64(k, 1.0)));
     let canno = h.get("CANNOSCALE").and_then(cadcraft_engine::doc::HVal::as_str).map(str::to_string);
+    // AGREED LIMIT (owner, 2026-11-28): the first 20 scale-like texts ("1:100"), each to 120 characters, said in text_matches_note —
+    // why: item 26 rule 7, "agreed as long as it is visible" — hints, arbitrary by agreement.
+    let cut = |t: &str| if t.chars().count() > 120 { format!("{}…", t.chars().take(120).collect::<String>()) } else { t.to_string() };
     let mut matches = Vec::new();
     for (name, space) in spaces(d) {
         let Some(store) = d.space(&space) else { continue };
@@ -476,7 +480,7 @@ pub fn scale_hint(d: &Drawing, ctx: &Ctx) -> Result<Value, ToolError> {
             for (_, text, _, _, _, _, _) in text_items(v.e) {
                 for m in scale_matches(&text) {
                     if matches.len() < 20 {
-                        matches.push(json!({"match": m, "text": text.chars().take(120).collect::<String>(), "layer": v.layer, "space": v.space}));
+                        matches.push(json!({"match": m, "text": cut(&text), "layer": v.layer, "space": v.space}));
                     }
                 }
             }
@@ -485,7 +489,7 @@ pub fn scale_hint(d: &Drawing, ctx: &Ctx) -> Result<Value, ToolError> {
             {
                 for m in scale_matches(&cadcraft_engine::fonts::plain_mtext(&dm.text)) {
                     if matches.len() < 20 {
-                        matches.push(json!({"match": m, "text": dm.text.chars().take(120).collect::<String>(), "layer": v.layer, "space": v.space}));
+                        matches.push(json!({"match": m, "text": cut(&dm.text), "layer": v.layer, "space": v.space}));
                     }
                 }
             }
@@ -497,6 +501,7 @@ pub fn scale_hint(d: &Drawing, ctx: &Ctx) -> Result<Value, ToolError> {
     }
     Ok(json!({
         "dimscale": num("DIMSCALE"), "ltscale": num("LTSCALE"), "cannoscale": canno, "text_matches": matches,
+        "text_matches_note": "at most the first 20 scale-like texts, each to 120 characters",
         "note": "Hints only — $DIMSCALE/$LTSCALE are annotation/linetype multipliers, not a proven paper scale; a \"1:100\" in text is what the drawing CLAIMS. Model-space quantities are already full size in drawing units.",
     }))
 }
@@ -511,8 +516,11 @@ pub fn entity_line(e: &Entity, xf: &Xf) -> (String, Map<String, Value>) {
         (EntityKind::Circle(c), _) => format!("CIRCLE r={} area {}", r3(c.radius * fl), r3(std::f64::consts::PI * c.radius * c.radius * fa)),
         (EntityKind::Text(_) | EntityKind::MText(_), _) => {
             let t = text_items(e).into_iter().next().map(|x| x.1).unwrap_or_default();
-            o.insert("text".into(), json!(t.chars().take(300).collect::<String>()));
-            format!("{ty} \"{}\"", t.chars().take(80).collect::<String>())
+            // AGREED LIMIT (owner, 2026-11-28): an entity's text to 300 characters and its one-line summary to 80, a cut one ending with
+            // "…" — why: item 26 rule 7 — the whole text is in section "text"; arbitrary by agreement.
+            let cut = |n: usize| if t.chars().count() > n { format!("{}…", t.chars().take(n).collect::<String>()) } else { t.clone() };
+            o.insert("text".into(), json!(cut(300)));
+            format!("{ty} \"{}\"", cut(80))
         }
         (EntityKind::Insert(i), _) => {
             let n = u64::from(i.cols.max(1)) * u64::from(i.rows.max(1));

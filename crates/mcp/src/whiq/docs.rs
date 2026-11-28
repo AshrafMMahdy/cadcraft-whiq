@@ -19,15 +19,13 @@ pub struct Settings {
     pub old_copies: bool,
     /// `--author`: stamped on saves (`$LASTSAVEDBY`) when the call names no `caller`.
     pub author: Option<String>,
-    /// `--max-result-bytes`: answers above this are trimmed with `continue_from`.
-    pub max_result_bytes: usize,
     /// `--max-memory-mb` in bytes: the budget in-memory limits are shares of.
     pub max_memory_bytes: Option<u64>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { roots: Roots::default(), old_copies: true, author: None, max_result_bytes: 262_144, max_memory_bytes: None }
+        Settings { roots: Roots::default(), old_copies: true, author: None, max_memory_bytes: None }
     }
 }
 

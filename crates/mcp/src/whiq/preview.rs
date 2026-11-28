@@ -358,7 +358,7 @@ pub struct Prepared<'a> {
     /// The most block pieces one picture draws: a picture that needs more is not made (a test
     /// lowers it).
     pub block_cap: usize,
-    /// The answer budget (`max_result_bytes`): a refusal lists as much as fits in it.
+    /// The answer budget (the answer rule's, [`answer_budget`]): a refusal lists as much as fits in it.
     pub budget: usize,
     /// The blocks drawn as outline boxes (`blocks_as_boxes`, as the drawing spells them) and
     /// their extents.
@@ -671,7 +671,7 @@ fn count_text(n: u64) -> String {
 }
 
 /// How many entries of the layer table and of the heaviest list a refusal shows: as many as fit the
-/// answer budget (`max_result_bytes`, or the call's `max_bytes`) measured on the refusal as it is
+/// answer budget (the answer rule's, [`answer_budget`]) measured on the refusal as it is
 /// serialised, the heaviest first, at least one of each. An entry appears in the words and in a field.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shown {
@@ -1242,9 +1242,10 @@ pub fn boxed_blocks(d: &Drawing, a: &Value) -> Result<Vec<String>, ToolError> {
         .map_err(|e| ToolError::new(code::NOT_FOUND, e, "call again with names from read_drawing section \"blocks\""))
 }
 
-/// The answer budget of a call: its `max_bytes` when given, else the server's `max_result_bytes`, never below 1,024 bytes (the same as the runtime trims the answer to).
-pub fn answer_budget(a: &Value, ctx: &Ctx) -> usize {
-    super::contract::answer_bytes(a, ctx.settings.max_result_bytes)
+/// The answer budget of a call: the answer rule's 131,072 characters less 4,096 for the fields around (WHIQ item 26, rule 2: there is
+/// no `max_bytes` / `--max-result-bytes` any more).
+pub fn answer_budget(_a: &Value, _ctx: &Ctx) -> usize {
+    super::answer_cap::MAX_ANSWER_CHARS - 4096
 }
 
 pub fn prepare<'a>(d: &'a Drawing, a: &Value, ctx: &Ctx) -> Result<Prepared<'a>, ToolError> {
@@ -1305,21 +1306,32 @@ pub fn prepare<'a>(d: &'a Drawing, a: &Value, ctx: &Ctx) -> Result<Prepared<'a>,
 /// The tiles of `window`: `tiles: {cols, rows}` (or `[cols, rows]`, or a number for both),
 /// only `tile: [col, row]` (0-based, from the lower left) when given.
 pub fn tiles(window: &Bounds2, a: &Value) -> Result<Vec<([u32; 2], Bounds2)>, ToolError> {
+    // (item 26, C35: a count that is not a whole number of 1 or more is refused; it was read as 1)
+    let count = |v: Option<&Value>| v.and_then(Value::as_u64).filter(|k| *k >= 1);
     let (cols, rows) = match a.get("tiles") {
-        None | Some(Value::Null) => (1, 1),
-        Some(Value::Number(n)) => {
-            let k = n.as_u64().unwrap_or(1);
+        None | Some(Value::Null) => (Some(1), Some(1)),
+        Some(Value::Number(_)) => {
+            let k = count(a.get("tiles"));
             (k, k)
         }
-        Some(Value::Array(v)) => (v.first().and_then(Value::as_u64).unwrap_or(1), v.get(1).and_then(Value::as_u64).unwrap_or(1)),
-        Some(Value::Object(o)) => (o.get("cols").and_then(Value::as_u64).unwrap_or(1), o.get("rows").and_then(Value::as_u64).unwrap_or(1)),
-        Some(_) => (0, 0),
+        Some(Value::Array(v)) if v.len() == 2 => (count(v.first()), count(v.get(1))),
+        Some(Value::Object(o)) => (count(o.get("cols")), count(o.get("rows"))),
+        Some(_) => (None, None),
     };
-    if cols == 0 || rows == 0 || cols.saturating_mul(rows) > 1_000_000 {
+    let (Some(cols), Some(rows)) = (cols, rows) else {
         return Err(ToolError::new(
             code::INVALID_ARGUMENT,
-            "`tiles` must be {cols, rows} with whole numbers from 1",
+            "`tiles` must be {cols, rows} (or [cols, rows], or one number for both) with whole numbers from 1",
             "e.g. tiles: {cols: 4, rows: 3}",
+        ));
+    };
+    // AGREED LIMIT (owner, 2026-11-28): 1,000,000 tiles in one call at most, said when refused — why: item 26 rule 5, "Timers, memory, and
+    // safety - agreed" — necessary because every tile is a picture held in the answer or a file written.
+    if cols.saturating_mul(rows) > 1_000_000 {
+        return Err(ToolError::new(
+            code::INVALID_ARGUMENT,
+            format!("`tiles` {cols} × {rows} is {} tiles; one call draws at most 1,000,000", cols.saturating_mul(rows)),
+            "use fewer tiles, or a window per region",
         ));
     }
     let (cols, rows) = (u32::try_from(cols).unwrap_or(1), u32::try_from(rows).unwrap_or(1));

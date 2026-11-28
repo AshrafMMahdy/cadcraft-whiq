@@ -181,14 +181,15 @@ fn walk_in<'a>(
     Ok(true)
 }
 
+// (item 26, C14: a coordinate or size that is not a number in a damaged file is answered as null, never as 0)
 fn pt(p: Vec2) -> Value {
-    let r = |x: f64| if x.is_finite() { (x * 1e6).round() / 1e6 } else { 0.0 };
+    let r = |x: f64| if x.is_finite() { (x * 1e6).round() / 1e6 } else { f64::NAN };
     json!([r(p.x), r(p.y)])
 }
 
 fn round(x: f64, digits: i32) -> f64 {
     let m = 10f64.powi(digits);
-    if x.is_finite() { (x * m).round() / m } else { 0.0 }
+    if x.is_finite() { (x * m).round() / m } else { f64::NAN }
 }
 
 /// Filters every list section takes.
@@ -500,7 +501,9 @@ pub fn title_blocks(d: &Drawing, sp: &[(String, Space)], ctx: &Ctx) -> Result<Va
                     cands.push(json!({
                         "handle": e.handle.hex(), "block": i.block, "space": name, "layer": e.common.layer, "at": pt(i.insert.xy()),
                         "scale": [round(i.scale.x, 6), round(i.scale.y, 6)], "rotation": round(i.rotation.to_degrees(), 4),
-                        "score": score, "likely": score >= 4, "attributes": attrs, "block_texts": fixed,
+                        // AGREED LIMIT (owner, 2026-11-28): a title block is "likely" at a score of 4 or more, the score and its rule in the
+                        // answer — why: item 26 rule 7, "agreed as long as it is visible" — arbitrary by agreement.
+                        "score": score, "likely": score >= 4, "likely_when": LIKELY_WHEN, "attributes": attrs, "block_texts": fixed,
                     }));
                 }
                 _ if space.is_paper() => {
@@ -517,6 +520,9 @@ pub fn title_blocks(d: &Drawing, sp: &[(String, Space)], ctx: &Ctx) -> Result<Va
     cands.sort_by(|a, b| b["score"].as_i64().cmp(&a["score"].as_i64()));
     Ok(json!({"candidates": cands, "sheet_texts": sheet_texts}))
 }
+
+/// How a title block's score is made (said in each candidate).
+const LIKELY_WHEN: &str = "score 4 or more: 3 in paper space, 2 for a block name like a title block (title, tb, border, sheet, frame, cartouche, a0–a4, ansi, arch), 1 for each attribute tag like a title-block field, 1 for 4 or more attributes";
 
 /// The entities of the spaces (block contents with `expand_blocks: true`), filtered.
 pub fn entities(d: &Drawing, sp: &[(String, Space)], flt: &Filter, geometry: bool, ctx: &Ctx) -> Result<Vec<Value>, ToolError> {
@@ -714,6 +720,7 @@ pub fn summary(doc: &Doc, ctx: &Ctx) -> Result<Value, ToolError> {
         .map(|c| json!({"block": c["block"], "space": c["space"], "handle": c["handle"]}))
         .collect();
     let version = doc.version.clone().or_else(|| h.get("ACADVER").and_then(cadcraft_engine::doc::HVal::as_str).map(str::to_string));
+    let absent: Vec<&str> = ["INSUNITS", "MEASUREMENT", "LUNITS", "LUPREC", "AUNITS", "DIMSCALE", "LTSCALE"].into_iter().filter(|k| h.get(k).is_none()).collect();
     Ok(json!({
         "document": doc.handle,
         "name": doc.name(),
@@ -723,12 +730,17 @@ pub fn summary(doc: &Doc, ctx: &Ctx) -> Result<Value, ToolError> {
             "measurement": if h.i64("MEASUREMENT", 0) == 1 { "metric" } else { "imperial" },
             "lunits": lu, "lunits_name": LUNITS.get(lu).copied().unwrap_or("unknown"), "luprec": h.i64("LUPREC", 4),
             "aunits": h.i64("AUNITS", 0), "dimscale": h.f64("DIMSCALE", 1.0), "ltscale": h.f64("LTSCALE", 1.0),
+            // (item 26, C8: a variable the file does not hold is answered with AutoCAD's default, and named here)
+            "not_in_file": absent,
+            "not_in_file_note": "the variables named in not_in_file are not in the drawing: their values here are AutoCAD's defaults for an absent variable",
         },
         "entities": d.entity_count(),
         "counts": per_space,
         "texts": texts_n,
         "dimensions": dims_n,
         "layouts": layouts,
+        // AGREED LIMIT (owner, 2026-11-28): the summary names the layers up to 100, and says where the rest are — why: item 26 rule 7 — a
+        // summary by design, arbitrary by agreement.
         "layers": {"count": d.layers.len(), "off": d.layers.iter().filter(|l| !l.on).count(), "frozen": d.layers.iter().filter(|l| l.frozen).count(), "names": if d.layers.len() <= 100 { json!(d.layers.iter().map(|l| l.name.clone()).collect::<Vec<_>>()) } else { json!("more than 100: read_drawing section \"layers\" lists them") }},
         "blocks": {"count": user_blocks.len(), "anonymous": d.blocks.len() - user_blocks.len()},
         "xrefs": xrefs,

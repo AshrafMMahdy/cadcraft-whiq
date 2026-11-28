@@ -297,30 +297,36 @@ pub(crate) struct WhiqArgs {
     /// The name saves are stamped with (a call's `caller` overrides it)
     #[arg(long, value_name = "NAME", conflicts_with = "connect")]
     pub(crate) author: Option<String>,
-    /// A call arriving while another runs waits this long, then answers `busy`
-    #[arg(long, value_name = "MS", default_value_t = 300)]
+    /// A call arriving while another runs waits this long, then answers `busy` (0 to 600000)
+    // WHIQ (item 26, rule 1: a flag outside what works is refused in words, as in the other craft engines)
+    #[arg(long, value_name = "MS", default_value_t = 300, value_parser = clap::value_parser!(u64).range(0..=600_000))]
     pub(crate) busy_after_ms: u64,
-    /// A call still running after this long answers with a job id and carries on
-    #[arg(long, value_name = "MS", default_value_t = 15_000)]
+    /// A call still running after this long answers with a job id and carries on (1 or more; 0 was read as 1)
+    #[arg(long, value_name = "MS", default_value_t = 15_000, value_parser = clap::value_parser!(u64).range(1..))]
     pub(crate) job_after_ms: u64,
-    /// Opening a file of this many megabytes or more is a job from the start
-    #[arg(long, value_name = "MB", default_value_t = 20.0)]
+    /// Opening a file of this many megabytes or more is a job from the start (more than 0; 0 was read as 20)
+    #[arg(long, value_name = "MB", default_value_t = 20.0, value_parser = positive_mb)]
     pub(crate) open_job_mb: f64,
-    /// Auto-save and close the drawings after this many seconds without calls
+    /// Auto-save and close the drawings after this many seconds without calls (0: never)
     #[arg(long, value_name = "SECS")]
     pub(crate) idle_evict_secs: Option<u64>,
-    /// Auto-save and close the drawings when the process uses more memory than this
-    #[arg(long, value_name = "MB")]
+    /// Auto-save and close the drawings when the process uses more memory than this (1 or more)
+    #[arg(long, value_name = "MB", value_parser = clap::value_parser!(u64).range(1..))]
     pub(crate) max_memory_mb: Option<u64>,
-    /// Answers above this many bytes of JSON are trimmed (`continue_from` for the rest)
-    #[arg(long, value_name = "BYTES", default_value_t = 262_144)]
-    pub(crate) max_result_bytes: usize,
     /// Checkpoint unsaved work to the recovered file after this many changing calls (0: off)
     #[arg(long, value_name = "N", default_value_t = 20)]
     pub(crate) checkpoint_edits: u64,
     /// … and when unsaved changes are this many seconds old (0: off)
     #[arg(long, value_name = "SECS", default_value_t = 60)]
     pub(crate) checkpoint_secs: u64,
+}
+
+/// `--open-job-mb`: a number of megabytes above 0.
+fn positive_mb(s: &str) -> Result<f64, String> {
+    match s.trim().parse::<f64>() {
+        Ok(v) if v.is_finite() && v > 0.0 => Ok(v),
+        _ => Err(format!("`{s}` is not a number of megabytes above 0")),
+    }
 }
 
 impl WhiqArgs {
@@ -331,14 +337,13 @@ impl WhiqArgs {
             roots: cadcraft_mcp::whiq::files::Roots { read: self.automation_read_root.clone(), write: self.automation_write_root.clone() },
             old_copies: !self.automation_no_old_copies,
             author: self.author.clone().filter(|a| !a.trim().is_empty()),
-            max_result_bytes: self.max_result_bytes.max(1024),
-            max_memory_bytes: self.max_memory_mb.filter(|m| *m > 0).map(|m| m.saturating_mul(1024 * 1024)),
+            max_memory_bytes: self.max_memory_mb.map(|m| m.saturating_mul(1024 * 1024)),
         };
-        let mb = if self.open_job_mb.is_finite() && self.open_job_mb > 0.0 { self.open_job_mb } else { 20.0 };
+        let mb = self.open_job_mb;
         cadcraft_mcp::whiq::Config {
             settings,
             busy_after: Duration::from_millis(self.busy_after_ms),
-            job_after: Duration::from_millis(self.job_after_ms.max(1)),
+            job_after: Duration::from_millis(self.job_after_ms),
             open_job_bytes: (mb * 1024.0 * 1024.0) as u64,
             idle_evict: self.idle_evict_secs.filter(|s| *s > 0).map(Duration::from_secs),
             checkpoint_edits: self.checkpoint_edits,

@@ -52,10 +52,18 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             settings: Settings::default(),
+            // AGREED LIMIT (owner, 2026-11-28): 300 ms — a call arriving while another runs waits this long, then answers `busy` with a retry time —
+            // why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement.
             busy_after: Duration::from_millis(300),
+            // AGREED LIMIT (owner, 2026-11-28): 15 s — a call still running then answers its job id and goes on as a job (--job-after-ms sets another)
+            // — why: item 26 rule 5 — arbitrary by agreement; the answer says it is a job.
             job_after: Duration::from_millis(15_000),
+            // AGREED LIMIT (owner, 2026-11-28): a file of 20 MB or more opens as a job at once (--open-job-mb sets another) — why: item 26 rule 7,
+            // "agreed as long as it is visible" (the answer is a job id and says why) — arbitrary by agreement.
             open_job_bytes: 20 * 1024 * 1024,
             idle_evict: None,
+            // AGREED LIMIT (owner, 2026-11-28): every 20 edits or 60 s of unsaved work it is written to its recovered file (server_status lists them)
+            // — why: item 26 rule 5 — arbitrary by agreement.
             checkpoint_edits: 20,
             checkpoint_interval: Some(Duration::from_secs(60)),
             handle_signals: true,
@@ -78,19 +86,27 @@ fn control_definitions() -> Vec<Value> {
     ]
 }
 
-/// Every tool definition, with the common arguments added to each schema.
+/// Every tool definition, with the common arguments added to each schema. `continue_from` only on a reading tool (WHIQ item 26,
+/// rule 2: a tool that changes the drawing is never called again for the rest of its answer — it would repeat its changes).
 pub fn all_definitions() -> Vec<Value> {
     let mut v = control_definitions();
     v.extend(definitions());
     for d in &mut v {
+        let reads = d["annotations"]["readOnlyHint"].as_bool() == Some(true) && !CONTROL_TOOLS.contains(&d["name"].as_str().unwrap_or(""));
         if let Some(props) = d.pointer_mut("/inputSchema/properties").and_then(Value::as_object_mut) {
             props.entry("caller").or_insert(json!({"type": "string", "description": "Who is asking (stamped on saves)"}));
             props.entry("async").or_insert(json!({"type": "boolean", "description": "Run as a job at once (job_status for the result)"}));
-            props.entry("continue_from").or_insert(json!({"type": ["integer", "string"], "description": "Resume a trimmed list here"}));
-            props.entry("max_bytes").or_insert(json!({"type": "integer", "description": "Trim the answer to this many bytes of JSON"}));
+            if reads {
+                props.entry("continue_from").or_insert(json!({"type": "integer", "minimum": 0, "description": "Resume a list here: the continue_from an answer gave"}));
+            }
         }
     }
     v
+}
+
+/// Whether `tool` only reads (its answer pages by size; anything else's answer is listed and cut, never paged).
+fn reads(tool: &str) -> bool {
+    !CONTROL_TOOLS.contains(&tool) && definitions().iter().any(|d| d["name"] == tool && d["annotations"]["readOnlyHint"].as_bool() == Some(true))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -187,22 +203,43 @@ fn parse_job(s: &str) -> Option<u64> {
     t.trim_start_matches("job").trim_start_matches(['-', '_', ' ']).parse().ok()
 }
 fn retry_after(elapsed_ms: u64) -> u64 {
+    // AGREED LIMIT (owner, 2026-11-28): a quarter of the time the call has run, from 250 ms to 5 s — the retry time a busy answer gives — why: item 26
+    // rule 5 — arbitrary by agreement.
     (elapsed_ms / 4).clamp(250, 5000)
 }
 
-/// `{content, structuredContent, isError}` of a result or an error.
-fn tool_value(r: Result<Reply, ToolError>, max: usize, from: usize) -> Value {
+/// `{content, structuredContent, isError}` of a control tool's result (never cut) or an error.
+fn tool_value(r: Result<Reply, ToolError>) -> Value {
+    answer(r, None)
+}
+
+/// `{content, structuredContent, isError}` of a tool's result under the answer rule (WHIQ item 26, rule 2: the platform's own, held
+/// here too, `answer_cap`): `rule` is (the tool, whether it only reads, the `continue_from` asked, the write root). A reading tool
+/// pages by size and a page that still does not fit is cut by structure, the whole answer in the write root; any other tool's
+/// answer lists 25 of a long list (the total and the file) and is cut the same way. A markdown answer is written from what is kept.
+fn answer(r: Result<Reply, ToolError>, rule: Option<(&str, bool, usize, Option<&Path>)>) -> Value {
     match r {
         Ok(reply) => {
             let mut sc = reply.value;
-            if reply.trim {
-                sc = if from > 0 && sc.get("continue_from").is_none() && sc.get("offset").is_none() {
-                    contract::trim_from(sc, from, max)
+            if let Some((tool, reads, from, dir)) = rule.filter(|_| reply.trim) {
+                let max = super::answer_cap::MAX_ANSWER_CHARS;
+                sc = if reads {
+                    let paged = if from > 0 && sc.get("continue_from").is_none() && sc.get("offset").is_none() {
+                        contract::trim_from(sc, from, max)
+                    } else {
+                        contract::trim_result(sc, max)
+                    };
+                    super::answer_cap::cap(paged, tool, dir, "")
                 } else {
-                    contract::trim_result(sc, max)
+                    super::answer_cap::cap(super::answer_cap::listed(sc, tool, dir), tool, dir, "")
                 };
             }
-            let text = reply.text.unwrap_or_else(|| serde_json::to_string(&sc).unwrap_or_default());
+            let markdown = reply.markdown.as_deref().map(|section| super::read::markdown(section, &sc));
+            if let (Some(m), Some(o)) = (&markdown, sc.as_object_mut()) {
+                // The supervisor hands callers the structured result only: the markdown rides in it too.
+                o.insert("markdown".into(), json!(m));
+            }
+            let text = markdown.or(reply.text).unwrap_or_else(|| serde_json::to_string(&sc).unwrap_or_default());
             let mut content = vec![json!({"type": "text", "text": text})];
             content.extend(reply.extra);
             let sc = if sc.is_object() { sc } else { json!({"result": sc}) };
@@ -281,7 +318,8 @@ impl Shared {
             let base = format!("{}.recovered-{}", stem.trim(), stamp());
             let mut p = dir.join(format!("{base}.dxf"));
             let mut n = 2;
-            while p.exists() && n < 1000 {
+            // (item 26, B25: no count — after 999 clashes the last name was overwritten)
+            while p.exists() {
                 p = dir.join(format!("{base}-{n}.dxf"));
                 n += 1;
             }
@@ -447,7 +485,7 @@ impl Shared {
             "calls": self.calls.load(Ordering::Relaxed), "busy_replies": self.busy_replies.load(Ordering::Relaxed),
             "formats": {"read": ["dwg (R13–2018+: AC1012–AC1032)", "dxf (R12–2018, ASCII and binary)"], "write": ["dwg (2000–2018)", "dxf (2000–2018)", "pdf", "svg", "png"]},
             "limits": {
-                "max_result_bytes": s.max_result_bytes, "max_memory_mb": s.max_memory_bytes.map(|b| b / (1024 * 1024)),
+                "max_answer_chars": super::answer_cap::MAX_ANSWER_CHARS, "max_memory_mb": s.max_memory_bytes.map(|b| b / (1024 * 1024)),
                 "busy_after_ms": self.config.busy_after.as_millis() as u64, "job_after_ms": self.config.job_after.as_millis() as u64,
                 "open_job_bytes": self.config.open_job_bytes, "idle_evict_secs": self.config.idle_evict.map(|d| d.as_secs()), "old_copies": s.old_copies,
                 "file_size": "none (DWG/DXF read as a whole; the DXF rendition of a DWG is bounded by a share of the memory budget)",
@@ -474,29 +512,23 @@ impl Shared {
             return tool_value(
                 Ok(Reply::json(json!({"cancelled": true, "status": "cancelling", "job_id": job_name(b.job), "tool": b.tool, "retry_after_ms": 500,
                 "next_step": format!("it stops at its next safe point and keeps nothing; job_status with job_id \"{}\" then says cancelled", job_name(b.job))}))),
-                usize::MAX,
-                0,
             );
         }
         let jobs = lock(&self.jobs);
         match asked {
             None => tool_value(
                 Ok(Reply::json(json!({"cancelled": false, "status": "not_running", "next_step": "no call is running: nothing to stop"}))),
-                usize::MAX,
-                0,
             ),
             Some(t) => match parse_job(&t).and_then(|n| jobs.1.get(&n).map(|j| (n, j))) {
                 Some((n, j)) => tool_value(
                     Ok(Reply::json(
                         json!({"cancelled": false, "status": state_name(&j.state), "job_id": job_name(n), "tool": j.tool, "next_step": format!("the job had ended; job_status with job_id \"{}\" has its result", job_name(n))}),
                     )),
-                    usize::MAX,
-                    0,
                 ),
                 None => {
                     let ids: Vec<String> = jobs.1.keys().map(|n| job_name(*n)).collect();
                     failure(
-                        &ToolError::new(code::NOT_FOUND, format!("there is no job `{t}`"), "use a job_id a call returned; list_jobs lists the jobs")
+                        &ToolError::new(code::NOT_FOUND, format!("there is no job `{t}` (a finished job is forgotten once 200 newer ones have run)"), "use a job_id a call returned; list_jobs lists the jobs")
                             .with("closest", json!(contract::closest(&t, ids.iter().map(String::as_str), 5))),
                     )
                 }
@@ -508,7 +540,7 @@ impl Shared {
         let jobs = lock(&self.jobs);
         let list: Vec<Value> =
             jobs.1.iter().filter(|(_, j)| j.handed_off || j.state == JobState::Running).map(|(n, j)| self.job_summary(*n, j)).collect();
-        tool_value(Ok(Reply::json(json!({"jobs": list}))), usize::MAX, 0)
+        tool_value(Ok(Reply::json(json!({"jobs": list}))))
     }
 
     fn job_status(&self, args: &Value) -> Value {
@@ -521,7 +553,7 @@ impl Shared {
         let Some((n, j)) = parse_job(&text).and_then(|n| jobs.1.get(&n).map(|j| (n, j))) else {
             let ids: Vec<String> = jobs.1.keys().map(|n| job_name(*n)).collect();
             return failure(
-                &ToolError::new(code::NOT_FOUND, format!("there is no job `{text}`"), "use a job_id a call returned; list_jobs lists the jobs")
+                &ToolError::new(code::NOT_FOUND, format!("there is no job `{text}` (a finished job is forgotten once 200 newer ones have run)"), "use a job_id a call returned; list_jobs lists the jobs")
                     .with("closest", json!(contract::closest(&text, ids.iter().map(String::as_str), 5))),
             );
         };
@@ -549,7 +581,7 @@ impl Shared {
             }
             _ => {}
         }
-        let mut out = tool_value(Ok(Reply::json(v)), usize::MAX, 0);
+        let mut out = tool_value(Ok(Reply::json(v)));
         if let Some(c) = out["content"].as_array_mut() {
             c.extend(pictures);
         }
@@ -777,7 +809,7 @@ pub fn serve(config: Config, input: impl BufRead + Send + 'static, output: impl 
                 match contract::normalize_tool_name(&asked, &names) {
                     Some(name) if CONTROL_TOOLS.contains(&name.as_str()) => {
                         let r = match name.as_str() {
-                            "server_status" => tool_value(Ok(Reply::json(shared.status())), usize::MAX, 0),
+                            "server_status" => tool_value(Ok(Reply::json(shared.status()))),
                             "cancel" => {
                                 let mut r = shared.cancel_call(&args);
                                 if args.get("queued").is_some_and(|q| q == true) {
@@ -798,6 +830,12 @@ pub fn serve(config: Config, input: impl BufRead + Send + 'static, output: impl 
                             if let Some(v) = obj.get(*k) {
                                 fitted.insert((*k).to_string(), v.clone());
                             }
+                        }
+                        // (item 26, rule 1: a wrong input is refused in words before anything runs)
+                        if let Err(m) = contract::check_arguments(&name, &schema, &fitted) {
+                            let e = ToolError::new(code::INVALID_ARGUMENT, m, "send the argument as the tool's schema (tools/list) describes it");
+                            shared.write(&json!({"jsonrpc": "2.0", "id": id, "result": failure(&e)}));
+                            continue;
                         }
                         let token = msg.pointer("/params/_meta/progressToken").filter(|t| t.is_string() || t.is_number()).cloned();
                         submit(&shared, &work_tx, id, &name, Value::Object(fitted), warnings, token);
@@ -991,7 +1029,7 @@ fn submit(shared: &Arc<Shared>, work_tx: &mpsc::Sender<Work>, id: Value, name: &
 fn handoff(shared: &Shared, id: Value, job: u64, name: &str, why: &str) {
     let v = json!({"job_id": job_name(job), "status": "running", "tool": name, "reason": why, "retry_after_ms": 1000,
         "next_step": format!("poll job_status with job_id \"{}\" until status is not \"running\"; the result will be there", job_name(job))});
-    shared.write(&json!({"jsonrpc": "2.0", "id": id, "result": tool_value(Ok(Reply::json(v)), usize::MAX, 0)}));
+    shared.write(&json!({"jsonrpc": "2.0", "id": id, "result": tool_value(Ok(Reply::json(v)))}));
 }
 
 /// Publish the drawings' state for the stdio side.
@@ -1054,8 +1092,6 @@ fn worker_loop(shared: &Shared, rx: mpsc::Receiver<Work>) {
                 if let Some(d) = done {
                     let _ = d.send(tool_value(
                         Ok(Reply::json(json!({"evicted": list.iter().map(Evicted::to_value).collect::<Vec<_>>()}))),
-                        usize::MAX,
-                        0,
                     ));
                 }
             }
@@ -1068,14 +1104,12 @@ fn worker_loop(shared: &Shared, rx: mpsc::Receiver<Work>) {
                     progress: shared.progress.clone(),
                     caller: args.get("caller").and_then(Value::as_str).map(str::to_string),
                 };
-                let max = contract::answer_bytes(&args, shared.config.settings.max_result_bytes);
-                let from = match args.get("continue_from") {
-                    Some(Value::Number(n)) => n.as_u64().unwrap_or(0),
-                    Some(Value::String(s)) => s.trim().parse().unwrap_or(0),
-                    _ => 0,
-                };
+                // (continue_from is an integer of 0 or more by the schema check: only reading tools take it — item 26, B36)
+                let from = args.get("continue_from").and_then(Value::as_u64).unwrap_or(0);
                 let mut a = args.clone();
-                a["continue_from"] = json!(from);
+                if reads(&tool) {
+                    a["continue_from"] = json!(from);
+                }
                 let warnings = a.as_object_mut().and_then(|o| o.remove("__warnings"));
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| engine.call(&tool, &a, &ctx)));
                 let r = match r {
@@ -1107,7 +1141,8 @@ fn worker_loop(shared: &Shared, rx: mpsc::Receiver<Work>) {
                     Err(e) if e.code == code::CANCELLED => JobState::Cancelled,
                     Err(_) => JobState::Failed,
                 };
-                let mut result = tool_value(r, max, usize::try_from(from).unwrap_or(0));
+                let dir = shared.config.settings.roots.write.clone();
+                let mut result = answer(r, Some((&tool, reads(&tool), usize::try_from(from).unwrap_or(0), dir.as_deref())));
                 if let Some(Value::Array(w)) = warnings
                     && !w.is_empty()
                 {

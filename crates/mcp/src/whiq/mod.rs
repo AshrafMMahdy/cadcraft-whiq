@@ -4,6 +4,7 @@
 //! `_meta["whiq/files"]`), with CADCraft's tools for DWG and DXF: read, search, the Preview
 //! renderer, export and batched edits.
 
+pub mod answer_cap;
 pub mod contract;
 pub mod docs;
 pub mod files;

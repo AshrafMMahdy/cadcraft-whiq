@@ -15,7 +15,7 @@
 use serde_json::{Map, Value, json};
 
 /// Arguments every tool accepts besides its own: the same in every craft app (CONTRACT-PARITY.md).
-pub const GLOBAL_ARGS: &[&str] = &["caller", "async", "overwrite", "continue_from", "max_bytes"];
+pub const GLOBAL_ARGS: &[&str] = &["caller", "async", "overwrite"];
 
 /// The error codes an agent can branch on: the same set in WordCraft, GridCraft and DeckCraft
 /// (CONTRACT-PARITY.md). Every error a tool answers carries one of these.
@@ -61,14 +61,6 @@ pub mod code {
     ];
 }
 
-/// Results above this many bytes of JSON are trimmed.
-pub const MAX_RESULT_BYTES: usize = 256 * 1024;
-
-/// The answer budget of a call: its `max_bytes` when given, else `default`, and never below 1,024 bytes.
-/// The runtime trims the answer to it and the refusals are kept within it: both take it from here.
-pub fn answer_bytes(args: &Value, default: usize) -> usize {
-    args.get("max_bytes").and_then(Value::as_u64).map_or(default, |b| usize::try_from(b).unwrap_or(usize::MAX)).max(1024)
-}
 
 /// A tool failure the caller can act on.
 #[derive(Clone, Debug, PartialEq)]
@@ -253,64 +245,89 @@ fn coerce(p: &Value, v: &Value) -> Option<Value> {
         }
         return None;
     }
+    // WHIQ (item 26, B26): a value of another type is refused in words by the schema check (check_arguments), never converted ("yes"
+    // was true, "15" a number, "A,B" a list, a number true, a scalar or an object a list of one); only the same number written as a
+    // float is read as the integer.
     match v {
-        Value::String(s) => {
-            let t = s.trim();
-            if accepts("boolean") {
-                match t.to_ascii_lowercase().as_str() {
-                    "true" | "yes" | "on" | "1" => return Some(json!(true)),
-                    "false" | "no" | "off" | "0" => return Some(json!(false)),
-                    _ => {}
-                }
-            }
-            if accepts("integer")
-                && let Ok(i) = t.parse::<i64>()
-            {
-                return Some(json!(i));
-            }
-            if accepts("number")
-                && let Ok(f) = t.parse::<f64>()
-                && f.is_finite()
-            {
-                return Some(json!(f));
-            }
-            if accepts("array") {
-                // "A,B" for a list of names.
-                return Some(Value::Array(t.split(',').map(|x| json!(x.trim())).filter(|x| x != "").collect()));
-            }
-            None
-        }
-        Value::Number(n) => {
-            if accepts("string") {
-                return Some(json!(n.to_string()));
-            }
+        Value::Number(n)
             if accepts("integer")
                 && let Some(f) = n.as_f64()
                 && f.fract() == 0.0
-                && f.abs() < 9.0e15
-            {
-                return Some(json!(f as i64));
-            }
-            if accepts("boolean") {
-                return n.as_f64().map(|f| json!(f != 0.0));
-            }
-            if accepts("array") {
-                return Some(json!([v]));
-            }
-            None
+                && f.abs() < 9.0e15 =>
+        {
+            Some(json!(f as i64))
         }
-        Value::Bool(b) => {
-            if accepts("string") {
-                return Some(json!(if *b { "true" } else { "false" }));
-            }
-            if accepts("array") {
-                return Some(json!([v]));
-            }
-            None
-        }
-        Value::Object(_) if accepts("array") => Some(json!([v])),
         _ => None,
     }
+}
+
+/// Checks `args` against the tool's schema (WHIQ item 26, rule 1: a wrong input is refused in words, never taken silently): a
+/// required argument missing, a value of another type (what was sent is said; a number or true / false sent as text is told to drop
+/// the quotes), a value outside its enum, and the bounds a schema states (minimum / maximum, minItems / maxItems).
+pub fn check_arguments(name: &str, schema: &Value, args: &Map<String, Value>) -> Result<(), String> {
+    for r in schema["required"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        if args.get(r).is_none_or(Value::is_null) {
+            return Err(format!("{name}: missing required argument `{r}`"));
+        }
+    }
+    let props = schema["properties"].as_object();
+    for (k, v) in args {
+        let Some(p) = props.and_then(|p| p.get(k)) else { continue };
+        if v.is_null() {
+            continue;
+        }
+        let types = types_of(p);
+        if !types.is_empty() && !types.iter().any(|t| type_matches(t, v)) {
+            let got = match v {
+                Value::String(t) => format!(
+                    "the text {v}{}",
+                    if t.trim().parse::<f64>().is_ok() || matches!(t.trim(), "true" | "false") { ": send it without quotes" } else { "" }
+                ),
+                Value::Number(_) => format!("the number {v}"),
+                Value::Bool(_) => format!("{v}"),
+                Value::Array(_) => "a list".to_string(),
+                Value::Object(_) => "an object".to_string(),
+                Value::Null => "null".to_string(),
+            };
+            return Err(format!("{name}: argument `{k}` must be of type {} (got {got})", types.join(" or ")));
+        }
+        if let Some(allowed) = p["enum"].as_array()
+            && !allowed.contains(v)
+        {
+            return Err(format!("{name}: `{k}` must be one of {}", Value::Array(allowed.clone())));
+        }
+        bounds(name, k, p, v)?;
+    }
+    Ok(())
+}
+
+/// The bounds a schema states, checked (they were promised and nobody checked them).
+fn bounds(name: &str, at: &str, p: &Value, v: &Value) -> Result<(), String> {
+    if let Some(n) = v.as_f64() {
+        if let Some(m) = p["minimum"].as_f64()
+            && n < m
+        {
+            return Err(format!("{name}: `{at}` must be {m} or more (got {v})"));
+        }
+        if let Some(m) = p["maximum"].as_f64()
+            && n > m
+        {
+            return Err(format!("{name}: `{at}` must be {m} or less (got {v})"));
+        }
+    }
+    if let Some(a) = v.as_array() {
+        if let Some(m) = p["minItems"].as_u64()
+            && (a.len() as u64) < m
+        {
+            return Err(format!("{name}: `{at}` must hold at least {m} items (got {})", a.len()));
+        }
+        if let Some(m) = p["maxItems"].as_u64()
+            && (a.len() as u64) > m
+        {
+            return Err(format!("{name}: `{at}` must hold at most {m} items (got {})", a.len()));
+        }
+    }
+    Ok(())
 }
 
 /// Fit `args` to the tool's input schema. Returns the arguments to use and the warnings about
@@ -414,6 +431,9 @@ pub fn trim_result(v: Value, max: usize) -> Value {
         Value::Array(items) => {
             let total = items.len();
             let kept = fit_items(&items, max.saturating_sub(512));
+            if kept == 0 {
+                return Value::Array(items);
+            }
             json!({
                 "items": items.into_iter().take(kept).collect::<Vec<_>>(),
                 "truncated": true,
@@ -426,9 +446,9 @@ pub fn trim_result(v: Value, max: usize) -> Value {
         Value::Object(mut o) => {
             // The biggest array member is cut.
             let key = o.iter().filter(|(_, x)| x.is_array()).max_by_key(|(_, x)| size(x)).map(|(k, _)| k.clone());
-            let Some(key) = key else {
-                return json!({"truncated": true, "reason": "the result was too large to return", "next_step": "ask for a smaller part"});
-            };
+            // (item 26, B33: with no list to page, or a first item larger than the rule, the answer is left whole here and the answer
+            // rule cuts it by structure, the whole in a file; it was replaced by "too large", nothing of it kept)
+            let Some(key) = key else { return Value::Object(o) };
             let items = match o.remove(&key) {
                 Some(Value::Array(items)) => items,
                 _ => vec![],
@@ -436,19 +456,31 @@ pub fn trim_result(v: Value, max: usize) -> Value {
             let rest = size(&Value::Object(o.clone()));
             let total = items.len();
             let kept = fit_items(&items, max.saturating_sub(rest + 512));
+            if kept == 0 {
+                o.insert(key, Value::Array(items));
+                return Value::Object(o);
+            }
             o.insert(key.clone(), Value::Array(items.into_iter().take(kept).collect()));
             o.insert("truncated".into(), json!(true));
-            o.insert("total".into(), json!(total));
             o.insert("returned".into(), json!(kept));
-            o.entry("continue_from").or_insert(json!(kept));
-            o.entry("next_step").or_insert(json!(format!(
-                "`{key}` holds the first {kept} of {total}; call the same tool again with continue_from: {kept} for the rest"
-            )));
+            // (item 26, fault I1: a page that names its own offset — read_drawing, search_drawing, list_commands — keeps its total and
+            // continues right after the items kept; it kept the page's own continue_from, so the rest of the page was skipped, and
+            // its total became the page's length)
+            match o.get("offset").and_then(Value::as_u64) {
+                Some(at) => {
+                    let next = at as usize + kept;
+                    o.insert("continue_from".into(), json!(next));
+                    o.insert("next_step".into(), json!(format!("`{key}` holds items {at} to {}; call the same tool again with continue_from: {next} for the rest", next - 1)));
+                }
+                None => {
+                    o.insert("total".into(), json!(total));
+                    o.entry("continue_from").or_insert(json!(kept));
+                    o.entry("next_step").or_insert(json!(format!(
+                        "`{key}` holds the first {kept} of {total}; call the same tool again with continue_from: {kept} for the rest"
+                    )));
+                }
+            }
             Value::Object(o)
-        }
-        Value::String(s) => {
-            let cut: String = s.chars().take(max / 2).collect();
-            json!({"text": cut, "truncated": true, "total_chars": s.chars().count(), "next_step": "ask for a smaller part"})
         }
         other => other,
     }
