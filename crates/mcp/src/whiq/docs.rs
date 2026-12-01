@@ -102,6 +102,8 @@ pub struct Doc {
     /// The file's version code (`AC1032`…), when read from one.
     pub version: Option<String>,
     pub source_bytes: u64,
+    /// How often `save` wrote it to a drawing file (WHIQ item 29.9: `documents_touched.saved`).
+    pub saves: u64,
 }
 
 impl Doc {
@@ -163,7 +165,7 @@ pub fn engine_error(e: cadcraft_engine::EngineError) -> ToolError {
     } else {
         code::INVALID_ARGUMENT
     };
-    ToolError::new(c, text, "fix the argument the message names (list_commands in `edit` shows each command's parameters) and retry")
+    ToolError::new(c, text, "fix the argument the message names (list_commands shows each command's parameters) and retry")
 }
 
 impl Docs {
@@ -174,7 +176,7 @@ impl Docs {
         let uid = self.next;
         self.evicted.clear();
         self.active = Some(handle.clone());
-        self.list.push(Doc { handle, uid, session, source, format: format.to_string(), version, source_bytes });
+        self.list.push(Doc { handle, uid, session, source, format: format.to_string(), version, source_bytes, saves: 0 });
         let i = self.list.len() - 1;
         &mut self.list[i]
     }
@@ -210,7 +212,7 @@ impl Docs {
                 Err(ToolError::new(
                     code::NOT_FOUND,
                     format!("there is no open drawing `{a}`"),
-                    "use a `document` handle from open_drawing / new_drawing (server_status lists them)",
+                    "use a `document` handle from open / new (server_status lists them)",
                 )
                 .with("open_documents", json!(open))
                 .with("closest", json!(closest(&a, open.iter().map(String::as_str), 3))))
@@ -225,7 +227,7 @@ impl Docs {
                     Some(i) => Ok(i),
                     None => match self.evicted.first() {
                         Some(e) => Err(evicted_error(e)),
-                        None => Err(ToolError::new(code::NO_DOCUMENT, "no drawing is open", "open_drawing {path} (DWG or DXF) or new_drawing first")),
+                        None => Err(ToolError::new(code::NO_DOCUMENT, "no drawing is open", "open {path} (DWG or DXF) or new first")),
                     },
                 }
             }
@@ -255,9 +257,9 @@ impl Docs {
 
 fn evicted_error(e: &Evicted) -> ToolError {
     let next = match (&e.recovered_path, &e.original_path) {
-        (Some(r), _) => format!("open_drawing {{path: \"{r}\"}} to continue the unsaved work (it was auto-saved there)"),
-        (None, Some(o)) => format!("open_drawing {{path: \"{o}\"}} again (nothing unsaved was lost)"),
-        _ => "new_drawing or open_drawing to start again".to_string(),
+        (Some(r), _) => format!("open {{path: \"{r}\"}} to continue the unsaved work (it was auto-saved there)"),
+        (None, Some(o)) => format!("open {{path: \"{o}\"}} again (nothing unsaved was lost)"),
+        _ => "new or open to start again".to_string(),
     };
     ToolError::new(code::EVICTED, format!("the drawing {} was closed by the server ({})", e.handle, e.reason), next)
         .with("recovered_path", json!(e.recovered_path))
@@ -274,4 +276,58 @@ pub fn stamp() -> String {
 pub fn rfc3339_now() -> String {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     chrono::DateTime::from_timestamp(i64::try_from(secs).unwrap_or(0), 0).map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_default()
+}
+
+/// One open drawing as it was at a point of a call (WHIQ item 29.9): what `documents_touched` is worked out from.
+pub struct DocMark {
+    pub handle: String,
+    pub path: Option<String>,
+    pub saves: u64,
+    /// The drawing itself (held, so a drawing changed and changed back is still a change: it is a new one).
+    pub drawing: Option<Arc<cadcraft_engine::doc::Drawing>>,
+    /// The Block Editor's drawing while it holds changes not yet put in its block.
+    pub editing: Option<Arc<cadcraft_engine::doc::Drawing>>,
+}
+
+/// What a call did to the open drawings, from their marks before and after it: opened (with its file; none for a new drawing),
+/// closed, saved (to a drawing file: it is on that file now) and changed; `active` when the drawing a call without `document` acts
+/// on is another than before, or was just opened. A supervisor reads it instead of guessing from the tool's name; empty lists are
+/// left out, and nothing at all when the call touched nothing (as GridCraft, WordCraft and DeckCraft answer it).
+pub fn touched(before: &[DocMark], after: &[DocMark], active_before: Option<&str>, active_after: Option<&str>) -> Option<Value> {
+    let find = |l: &'_ [DocMark], h: &str| l.iter().position(|d| d.handle == h);
+    let same = |x: &Option<Arc<cadcraft_engine::doc::Drawing>>, y: &Option<Arc<cadcraft_engine::doc::Drawing>>| match (x, y) {
+        (Some(x), Some(y)) => Arc::ptr_eq(x, y),
+        (None, None) => true,
+        _ => false,
+    };
+    let (mut opened, mut closed, mut saved, mut changed) = (vec![], vec![], vec![], vec![]);
+    for d in after {
+        match find(before, &d.handle).map(|i| &before[i]) {
+            None => opened.push(json!({"document": d.handle, "path": d.path})),
+            Some(o) => {
+                if d.saves > o.saves {
+                    saved.push(json!({"document": d.handle, "path": d.path}));
+                }
+                if !same(&d.drawing, &o.drawing) || (d.editing.is_some() && !same(&d.editing, &o.editing)) {
+                    changed.push(json!(d.handle));
+                }
+            }
+        }
+    }
+    for d in before {
+        if find(after, &d.handle).is_none() {
+            closed.push(json!(d.handle));
+        }
+    }
+    let mut v = serde_json::Map::new();
+    for (k, l) in [("opened", &opened), ("closed", &closed), ("saved", &saved), ("changed", &changed)] {
+        if !l.is_empty() {
+            v.insert(k.into(), Value::Array(l.clone()));
+        }
+    }
+    let just_opened = |a: &str| opened.iter().any(|o| o["document"] == a);
+    if let Some(a) = active_after.filter(|a| active_before != Some(*a) || just_opened(a)) {
+        v.insert("active".into(), json!(a));
+    }
+    (!v.is_empty()).then_some(Value::Object(v))
 }

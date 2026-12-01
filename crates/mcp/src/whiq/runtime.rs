@@ -7,8 +7,8 @@
 //! - **Jobs.** A call still running after `--job-after-ms` answers `{job_id, status: "running"}`
 //!   and carries on; `async: true` (or opening a file of `--open-job-mb` or more) is a job from
 //!   the start. `job_status` reports progress and keeps the result.
-//! - `server_status`, `job_status`, `list_jobs` and `cancel` are answered by the stdio loop
-//!   itself, even mid-call. `cancel` stops the running call at its next safe point; an edit is
+//! - `server_status`, `job_status` and `cancel` are answered by the stdio loop itself, even
+//!   mid-call. `cancel` stops the running call at its next safe point; an `execute` or `batch` is
 //!   rolled back whole.
 //! - **Auto-save.** Unsaved drawings are written to `<name>.recovered-<stamp>.dxf` in the write
 //!   root on eviction (`evict`, idle, memory), a panic, SIGTERM/SIGINT/SIGHUP, the client hanging
@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 
 use super::contract::{self, ToolError, code};
 use super::docs::{Ctx, Evicted, Progress, Settings, lock, rfc3339_now, stamp};
-use super::tools::{Engine, Reply, definitions};
+use super::tools::{Engine, PICTURE_LIMIT, Reply, definitions};
 
 /// How the server behaves (the contract's flags).
 #[derive(Clone, Debug)]
@@ -71,7 +71,7 @@ impl Default for Config {
     }
 }
 
-const CONTROL_TOOLS: &[&str] = &["server_status", "job_status", "list_jobs", "cancel"];
+const CONTROL_TOOLS: &[&str] = &["server_status", "job_status", "cancel"];
 
 /// The contract's tools beside the domain ones.
 fn control_definitions() -> Vec<Value> {
@@ -80,9 +80,10 @@ fn control_definitions() -> Vec<Value> {
     vec![
         json!({"name": "server_status", "description": "The server: version, memory, fonts, roots, open drawings, the call running, jobs, recovered files, limits.", "inputSchema": {"type": "object", "properties": {}}, "annotations": ro}),
         json!({"name": "job_status", "description": "A job's status, progress and (when done) result. Without job_id: every job.", "inputSchema": {"type": "object", "properties": {"job_id": {"type": ["string", "integer"]}}}, "annotations": ro}),
-        json!({"name": "list_jobs", "description": "Every job: id, tool, status, progress.", "inputSchema": {"type": "object", "properties": {}}, "annotations": ro}),
-        json!({"name": "cancel", "description": "Stop the running call (or the job named) at its next safe point; nothing it started is kept (an edit is rolled back whole).", "inputSchema": {"type": "object", "properties": {"job_id": {"type": ["string", "integer"]}, "queued": {"type": "boolean"}}}, "annotations": ctl}),
-        json!({"name": "evict", "description": "Auto-save every drawing with unsaved changes to its recovered file, then close them all (for a supervisor releasing memory). Answers the recovered and original paths.", "inputSchema": {"type": "object", "properties": {"reason": {"type": "string"}}}, "annotations": ctl}),
+        json!({"name": "cancel", "description": "Stop the running call (or the job named) at its next safe point; nothing it started is kept (an execute or batch is rolled back whole).", "inputSchema": {"type": "object", "properties": {"job_id": {"type": ["string", "integer"]}, "queued": {"type": "boolean"}}}, "annotations": ctl}),
+        // (item 29.9, S2) the platform's: listed with `_meta["whiq/audience"] = "platform"`, which a supervisor reads to keep it off an
+        // agent's list; it answers any client that calls it
+        json!({"name": "evict", "description": "Auto-save every drawing with unsaved changes to its recovered file, then close them all (for a supervisor releasing memory). Answers the recovered and original paths.", "inputSchema": {"type": "object", "properties": {"reason": {"type": "string"}}}, "annotations": ctl, "_meta": {"whiq/audience": "platform"}}),
     ]
 }
 
@@ -336,7 +337,7 @@ impl Shared {
         if let Some(c) = reply.pointer_mut("/result/content").and_then(Value::as_array_mut) {
             let shown: Vec<&str> = paths.iter().take(super::answer_cap::LISTED).map(String::as_str).collect();
             let more = if total > shown.len() { format!(" and {} more (server_status lists them)", total - shown.len()) } else { String::new() };
-            c.push(json!({"type": "text", "text": format!("unsaved work was auto-saved to recovered files: {}{more} (open_drawing on one to continue it)", shown.join(", "))}));
+            c.push(json!({"type": "text", "text": format!("unsaved work was auto-saved to recovered files: {}{more} (open one to continue it)", shown.join(", "))}));
         }
     }
 
@@ -569,7 +570,7 @@ impl Shared {
                 None => {
                     let ids: Vec<String> = jobs.1.keys().map(|n| job_name(*n)).collect();
                     failure(
-                        &ToolError::new(code::NOT_FOUND, format!("there is no job `{t}` (a finished job is forgotten once 200 newer ones have run)"), "use a job_id a call returned; list_jobs lists the jobs")
+                        &ToolError::new(code::NOT_FOUND, format!("there is no job `{t}` (a finished job is forgotten once 200 newer ones have run)"), "use a job_id a call returned; job_status without job_id lists the jobs")
                             .with("closest", json!(contract::closest(&t, ids.iter().map(String::as_str), 5))),
                     )
                 }
@@ -577,7 +578,7 @@ impl Shared {
         }
     }
 
-    fn list_jobs(&self) -> Value {
+    fn all_jobs(&self) -> Value {
         let jobs = lock(&self.jobs);
         let list: Vec<Value> =
             jobs.1.iter().filter(|(_, j)| j.handed_off || j.state == JobState::Running).map(|(n, j)| self.job_summary(*n, j)).collect();
@@ -585,7 +586,7 @@ impl Shared {
     }
 
     fn job_status(&self, args: &Value) -> Value {
-        let Some(asked) = args.get("job_id").or(args.get("id")).or(args.get("job")).filter(|v| !v.is_null()) else { return self.list_jobs() };
+        let Some(asked) = args.get("job_id").or(args.get("id")).or(args.get("job")).filter(|v| !v.is_null()) else { return self.all_jobs() };
         let text = match asked {
             Value::String(s) => s.clone(),
             other => other.to_string(),
@@ -594,7 +595,7 @@ impl Shared {
         let Some((n, j)) = parse_job(&text).and_then(|n| jobs.1.get(&n).map(|j| (n, j))) else {
             let ids: Vec<String> = jobs.1.keys().map(|n| job_name(*n)).collect();
             return failure(
-                &ToolError::new(code::NOT_FOUND, format!("there is no job `{text}` (a finished job is forgotten once 200 newer ones have run)"), "use a job_id a call returned; list_jobs lists the jobs")
+                &ToolError::new(code::NOT_FOUND, format!("there is no job `{text}` (a finished job is forgotten once 200 newer ones have run)"), "use a job_id a call returned; job_status without job_id lists the jobs")
                     .with("closest", json!(contract::closest(&text, ids.iter().map(String::as_str), 5))),
             );
         };
@@ -674,12 +675,22 @@ fn find_recovered(roots: &super::files::Roots) -> Vec<Value> {
     v.into_iter().map(|p| json!({"path": roots.show(&p), "reason": "found", "original": null, "at": null})).collect()
 }
 
-const INSTRUCTIONS: &str = "CADCraft reads and writes AutoCAD drawings (DWG R13–2018+, DXF R12–2018). open_drawing {path} answers a \
-`document` handle. read_drawing gives the summary (units, layouts, layers, blocks, title blocks) and, by section, every text, \
-dimension value, title-block attribute, entity, layer, block, layout — windowed with limit / continue_from; search_drawing finds text, \
-attribute values, block, layer and layout names. render_preview draws a space as SVG (tiles, windows, layers on/off) or a PNG to look \
-at. export writes DXF, DWG, PDF, SVG and PNG. edit runs many operations per call (any CADCraft command; create, change and delete \
-entities, layers, blocks, attributes), all or nothing. save_drawing keeps the changes. Every error says what to do next.";
+const INSTRUCTIONS: &str = "CADCraft reads and writes AutoCAD drawings (DWG R13–2018+, DXF R12–2018). The tools: open {path} / new \
+make a drawing active and answer its `document` handle — pass it as `document` to act on that drawing while others are open (default: \
+the active one); open also says what a save would drop (`would_drop`). inspect reads it: the summary (units, layouts, layers, blocks, \
+title blocks) and, by section, every text, dimension value, title-block attribute, entity, layer, block and layout, a take-off of \
+quantities, or find for text and names. render draws a space as SVG (tiles, windows, layers on/off) or a PNG to look at. Every change \
+is a command, run with execute or many in one call with batch (all or nothing unless keepGoing): list_commands {filter: \"dim\"} \
+gives a command's params. The common ones: line {points} · pline {points, closed} · circle {center, radius} · arc · text {at, text, \
+height} · mtext · hatch · dimlinear · insert {name, at, attribs} · move / copy / rotate / scale / mirror {handles, …} · erase \
+{handles} · textedit {handle, text} · properties.set {handles, layer, color, …} · layer.new / layer.set / layer.delete / \
+layer.current {name, …} · rename {table, from, to} · block {name, base, handles} · attedit {handle | block, values} · blocks.delete \
+{name} · purge · layout.set {name} · undo; {text} types a command line. save writes the drawing: dwg, dxf or dwt save it (it is on that \
+file after), pdf, svg or png write a copy; close frees one. Paths are inside the read and write roots (relative names are looked up \
+there); a save never replaces an existing file silently: it becomes OLD_<name> (overwrite: true replaces it). Answers: a failure says \
+what to do next (`next_step`); `busy` means retry after `retry_after_ms`; a long call answers with a `job_id` to poll with job_status \
+(cancel stops it, nothing of it kept); server_status always answers. A long answer is paged (`continue_from`) or kept whole in a \
+file it names. `documents_touched` in an answer says which drawings the call opened, closed, saved or changed.";
 
 /// Serve MCP on `input` / `output` until `input` closes.
 pub fn serve(config: Config, input: impl BufRead + Send + 'static, output: impl Write + Send + 'static) -> std::io::Result<()> {
@@ -827,7 +838,7 @@ pub fn serve(config: Config, input: impl BufRead + Send + 'static, output: impl 
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": false}},
                     "serverInfo": {"name": "cadcraft", "title": "CADCraft", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": format!("{INSTRUCTIONS} Backend: headless CADCraft engine.{extra}"),
+                    "instructions": format!("{INSTRUCTIONS} {PICTURE_LIMIT} Backend: headless CADCraft engine.{extra}"),
                 }}));
             }
             ("ping", Some(id)) => shared.write(&json!({"jsonrpc": "2.0", "id": id, "result": {}})),
@@ -859,7 +870,6 @@ pub fn serve(config: Config, input: impl BufRead + Send + 'static, output: impl 
                                 }
                                 r
                             }
-                            "list_jobs" => shared.list_jobs(),
                             _ => shared.job_status(&args),
                         };
                         let mut r = r;
@@ -878,7 +888,7 @@ pub fn serve(config: Config, input: impl BufRead + Send + 'static, output: impl 
                         let schema = defs.iter().find(|d| d["name"] == name.as_str()).map(|d| d["inputSchema"].clone()).unwrap_or(json!({}));
                         let obj = args.as_object().cloned().unwrap_or_default();
                         let (mut fitted, mut warnings) = contract::normalize_args(&schema, &obj);
-                        // (item 26, B28: a tool name read as another — `plot` as export — is said, as GridCraft and DeckCraft say it)
+                        // (item 26, B28: a tool name read as another — `preview` as render — is said, as GridCraft and DeckCraft say it)
                         if name != asked {
                             warnings.insert(0, format!("tool `{asked}` was read as `{name}`"));
                         }
@@ -953,9 +963,9 @@ fn starts_as_job(shared: &Shared, name: &str, args: &Value) -> bool {
         _ => {}
     }
     let key = match name {
-        "open_drawing" => "path",
-        "read_drawing" | "render_preview" | "search_drawing" | "roundtrip_check" if args.get("document").is_none() => "path",
-        "export" if args.get("document").is_none() => "source",
+        "open" => "path",
+        "inspect" | "render" if args.get("document").is_none() => "path",
+        "save" if args.get("document").is_none() => "source",
         _ => return false,
     };
     let Some(p) = args.get(key).and_then(Value::as_str) else { return false };
@@ -1178,6 +1188,9 @@ fn worker_loop(shared: &Shared, rx: mpsc::Receiver<Work>) {
                 let warnings = a.as_object_mut().and_then(|o| o.remove("__warnings"));
                 // (item 26 rule 5: what an earlier piece of work hit is not this call's)
                 let _ = cadcraft_geom::limits::take();
+                // (item 29.9, S9) what the call does to the open drawings, from them before and after it
+                let marks = engine.marks();
+                let active = engine.active_handle();
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| engine.call(&tool, &a, &ctx)));
                 let r = match r {
                     Ok(r) => r,
@@ -1202,6 +1215,21 @@ fn worker_loop(shared: &Shared, rx: mpsc::Receiver<Work>) {
                         }
                         Err(e)
                     }
+                };
+                // (the marks hold the drawings as they were: let them go before anything else, a release for memory included)
+                let docs_touched = super::docs::touched(&marks, &engine.marks(), active.as_deref(), engine.active_handle().as_deref());
+                drop(marks);
+                let r = match (r, docs_touched) {
+                    (Ok(mut reply), Some(t)) => {
+                        if !reply.value.is_object() {
+                            reply.value = json!({"result": reply.value});
+                        }
+                        reply.value["documents_touched"] = t;
+                        Ok(reply)
+                    }
+                    // a failed call names what it did all the same (a batch with keepGoing past a failure, a read that opened its file)
+                    (Err(e), Some(t)) => Err(e.with("documents_touched", t)),
+                    (r, None) => r,
                 };
                 let state = match &r {
                     Ok(_) => JobState::Done,

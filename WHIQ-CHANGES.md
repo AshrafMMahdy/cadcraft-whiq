@@ -398,3 +398,32 @@ continue_from or max_bytes) and `item26_review_paging_refusals_bounds_and_defaul
 op fields refused, failed ops named, warnings on an error, a tool alias said, MAXARRAY and PDF options refused, export defaults said,
 blocks nested 19 deep said by read_drawing and render_preview and not carried to the next call), `crates/mcp/src/whiq/contract.rs`
 `arguments_are_forgiven_in_spelling_and_refused_in_type`, `crates/geom/src/limits.rs`.
+
+## Item 29.9: the vocabulary the craft engines share (owner, 2026-12-01)
+
+The owner's tests, as item 29.8 applied them to GridCraft, WordCraft and DeckCraft (S1–S10, D1 A, D2 A). 16 tools → 12 (9 an
+agent is given, 3 control) and `evict`, the platform's. No old name answers (owner, 2026-11-14): a call by one is an unknown tool.
+
+| Now | Was |
+|---|---|
+| `list_commands`, `execute`, `batch` | list_commands, edit — `execute` runs one command `{command, params}` or one command line `{text}`; `batch` runs `commands: [...]` of those, all or nothing unless `keepGoing` (edit's `atomic: false`). The shorthands are gone (S8): add → the type's command, delete → `erase`, set_text → `textedit`, set_properties → `properties.set`, layer → `layer.new` / `layer.set` / `layer.delete` / `layer.current` / `rename`, block → `block` / `insert` / `rename`, space (and edit's `space` argument) → `layout.set`, undo → `undo`. The two that did more are commands now: set_attributes by block → `attedit {block}` (and `attedit {handles}`: one value on several references, as AutoCAD's Properties palette), block delete with its references → `blocks.delete {name}` (every space, one undo step; refused with nothing done while a reference is on a locked layer or the block is named inside another block, by a dimension or a dimension style) |
+| `new`, `open`, `save`, `close` | new_drawing, open_drawing (+ roundtrip_check: `open` says what a save in the file's own format and version would drop, `would_drop`, or `save_check` when the check could not be made; D2 A), save_drawing + export (S5: dwg, dxf, dwt save the drawing there, as AutoCAD's Save As; pdf, svg, png write a copy and the drawing stays on its file; `source` opens a drawing first, as export's did; what only the other kind reads is refused), close_drawing |
+| `inspect` | read_drawing; search_drawing is section `find` (`query`, `kinds`, `match`) |
+| `render` | render_preview |
+| `server_status`, `job_status`, `cancel` | list_jobs removed (S1: job_status without job_id lists the jobs) |
+| `evict` | `_meta["whiq/audience"] = "platform"` (S2): a supervisor keeps it off an agent's list |
+
+- **`documents_touched`** (S9): every answer, an error's too, says which drawings the call opened (with its file), closed, saved
+  (to a drawing file: it is on that file now) and changed, and `active` when the drawing a call without `document` acts on moved.
+  Worked out from the drawings before and after the call (the drawing itself, the Block Editor's unsaved one, the save count): a
+  view change, a picture or a PDF copy, a read and a refused call touch nothing.
+- **Said once** (S4): the 2,000,000-block-piece picture limit was 4,000 characters in each of render_preview and export; it is in
+  the instructions now (`PICTURE_LIMIT`), and `render` and `save` point to it. The instructions carry the shared facts: handles,
+  roots, OLD_ copies, jobs, the command door and its common commands, the answer rule.
+- **Fixed on the way:** PURGE (and so `blocks.delete`) purged a block still named inside another block's definition when the outer
+  block was unreferenced, leaving that reference pointing at no block; it now leaves it, as AutoCAD does, and purges the outer
+  block first when both are purged. `save` says the version it defaulted to (`version_default_used`), as export did. An unknown
+  version is refused before any file is renamed or the drawing stamped. The check of what a save would drop writes a DWG at the
+  version a save writes (2004 at least).
+- Tests: `crates/mcp` unit tests (the vocabulary, execute and batch shapes, attedit by block, blocks.delete and the nested purge,
+  save routing, documents_touched, open's check, inspect find), the contract suite and the smoke updated to the new tools.

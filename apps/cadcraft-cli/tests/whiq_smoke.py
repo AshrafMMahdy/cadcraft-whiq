@@ -5,7 +5,7 @@
 Like White Hat IQ's scripts/engines-fetch.mjs: --version, then `mcp` with both roots in a scratch
 folder: initialize, tools/list, server_status (fonts.arabic must be named: a release carries
 craft-fonts), then one render: a new drawing with an Arabic line in a style on that face, saved as
-DWG and DXF, exported as PDF, previewed (the glyphs must be filled outlines of the face); the DWG
+DWG and DXF, saved as a PDF copy, previewed (the glyphs must be filled outlines of the face); the DWG
 is opened back and the Arabic text read from it.
 """
 import json, os, re, shutil, subprocess, sys, tempfile, zlib
@@ -42,17 +42,17 @@ print("tools:", ", ".join(tools))
 st = call("server_status", {})
 print("fonts:", st["fonts"])
 assert st["fonts"]["arabic"], "no Arabic face embedded: a release must be built with craft-fonts"
-doc = call("new_drawing", {"metric": True})
+doc = call("new", {"metric": True})
 # A text style on the embedded Arabic face: its glyphs are written into the PDF as text, with the font.
-call("edit", {"document": doc["document"], "ops": [
-    {"op": "command", "command": "style", "params": {"name": "ARABIC", "font": st["fonts"]["arabic"]}},
-    {"op": "command", "command": "style.current", "params": {"name": "ARABIC"}},
-    {"op": "add", "type": "text", "at": [0, 0], "text": ARABIC, "height": 5},
-    {"op": "add", "type": "line", "points": [[0, -2], [100, -2]]}]})
-call("save_drawing", {"path": "smoke.dwg"})
-call("export", {"path": "smoke.dxf"})
-call("export", {"path": "smoke.pdf"})
-call("render_preview", {})
+call("batch", {"document": doc["document"], "commands": [
+    {"command": "style", "params": {"name": "ARABIC", "font": st["fonts"]["arabic"]}},
+    {"command": "style.current", "params": {"name": "ARABIC"}},
+    {"command": "text", "params": {"at": [0, 0], "text": ARABIC, "height": 5}},
+    {"command": "line", "params": {"points": [[0, -2], [100, -2]]}}]})
+call("save", {"path": "smoke.dwg"})
+call("save", {"path": "smoke.dxf"})
+call("save", {"path": "smoke.pdf"})
+call("render", {})
 dwg = open(os.path.join(d, "out", "smoke.dwg"), "rb").read(6)
 assert dwg.startswith(b"AC10"), dwg
 pdf = open(os.path.join(d, "out", "smoke.pdf"), "rb").read()
@@ -60,13 +60,14 @@ assert pdf.startswith(b"%PDF") and len(pdf) > 5000, len(pdf)
 # CADCraft draws shaped Arabic runs into PDFs as filled outlines (they print; no font is embedded
 # for them): the proof that the embedded face is used is that the glyphs are filled outlines
 # (a stroke font or a missing face gives polylines or nothing).
-pv = call("render_preview", {"window": [[-1, -1], [80, 9]]})
+pv = call("render", {"window": [[-1, -1], [80, 9]]})
 svg = pv["tiles"][0]["svg"]
 assert svg.count("<path") >= 1, "the Arabic line drew no filled glyphs"
 print("arabic glyph paths:", svg.count("<path"), "· pdf bytes:", len(pdf))
 shutil.copy(os.path.join(d, "out", "smoke.dwg"), os.path.join(d, "in", "back.dwg"))
-o = call("open_drawing", {"path": "back.dwg"})
-t = call("read_drawing", {"document": o["document"], "section": "text"})
+o = call("open", {"path": "back.dwg"})
+assert "would_drop" not in o and "save_check" not in o, o
+t = call("inspect", {"document": o["document"], "section": "text"})
 assert any(x["text"] == ARABIC for x in t["texts"]), t
 p.stdin.close(); p.wait(timeout=60)
 shutil.rmtree(d, ignore_errors=True)

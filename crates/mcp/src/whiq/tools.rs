@@ -1,7 +1,8 @@
 //! WHIQ: the domain tools of `cadcraft-cli mcp` (the drawing engine the White Hat IQ platform
-//! drives): open, new, close, save; read and search; the Preview renderer; export; batched edits;
-//! the round-trip check. The contract's own tools (server_status, job_status, list_jobs, cancel,
-//! evict) are the runtime's (`runtime.rs`).
+//! drives): new, open (with the check of what a save would drop), save (a drawing file, or a copy
+//! as a picture or PDF), close; inspect; render; the command door (list_commands, execute, batch).
+//! The contract's own tools (server_status, job_status, cancel, evict) are the runtime's
+//! (`runtime.rs`).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -11,7 +12,7 @@ use cadcraft_engine::doc::{Drawing, EntityKind, Space};
 use serde_json::{Map, Value, json};
 
 use super::contract::{ToolError, code};
-use super::docs::{Ctx, Doc, Docs, engine_error};
+use super::docs::{Ctx, Doc, DocMark, Docs, engine_error};
 use super::files::{Access, WritePolicy, io_error, old_name, saved_entry, write_file, write_file_with};
 use super::{preview, read};
 
@@ -48,23 +49,51 @@ fn usize_arg(a: &Value, k: &str, default: usize) -> usize {
 }
 
 /// The tool definitions (`tools/list`): schema, annotations and `_meta["whiq/files"]`.
+/// WHIQ item 29.9 (owner, 2026-12-01): the vocabulary GridCraft, WordCraft and DeckCraft share — new, open, save, close, inspect,
+/// render, list_commands, execute, batch (and the control tools). Every change is a command (`execute`, or many in a `batch`); the
+/// edit shorthands are gone (the two that did more than one command are the commands `attedit {block}` and `blocks.delete`); export
+/// is `save` to a picture or PDF format, search is `inspect` section `find`, a round-trip check is part of `open` (`would_drop`). No
+/// old name is kept (owner, 2026-11-14).
 pub fn definitions() -> Vec<Value> {
-    let doc = json!({"type": ["string", "integer"], "description": "The drawing's handle (doc-N) from open_drawing / new_drawing; default: the active drawing"});
+    let doc = json!({"type": ["string", "integer"], "description": "The drawing's handle (doc-N) from open / new; default: the active drawing"});
     let window = json!({"type": "array", "description": "[[x0, y0], [x1, y1]] in drawing units of the space"});
     let space = json!({"type": ["string", "array"], "description": "\"all\" (default for reads), \"model\", \"paper\" (every layout), a layout name, or a list"});
     let ro = json!({"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false});
     let rw = json!({"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false});
     let writes = json!({"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false});
+    let boxes = json!({"type": ["string", "array"], "description": "A LIST of block names whose references are drawn as one outline box of their extents each instead of their contents (pictures and PDF; the picture limit in the instructions)"});
     vec![
-        json!({"name": "open_drawing", "description": "Open a DWG (R13 to 2018+, i.e. AC1012–AC1032) or DXF (R12 to 2018, ASCII or binary) drawing. Answers its `document` handle and a short summary; read_drawing gives the details. A big file opens as a job (job_status).",
+        json!({"name": "list_commands", "description": "The CADCraft commands execute and batch run: id, label, aliases and parameter docs; filter by a substring of the id, label or an alias. 300 a page (limit sets another; continue_from for the next).",
+            "inputSchema": {"type": "object", "properties": {"filter": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "description": "Commands a page (default 300)"}}}, "annotations": ro}),
+        json!({"name": "execute", "description": "Run one CADCraft command by id with its params — every menu and command-line action of AutoCAD the engine has is a command (list_commands names them and says their params). E.g. {command: \"line\", params: {points: [[0,0],[10,0]]}}, circle {center, radius}, pline {points, closed}, text {at, text, height}, mtext, hatch, dimlinear, insert {name, at, attribs}, move / copy / rotate / scale / mirror {handles, …}, erase {handles}, textedit {handle, text}, properties.set {handles, layer, color, …}, layer.new / layer.set / layer.delete / layer.current {name, …}, rename {table: layer|block|…, from, to}, block {name, base, handles}, attedit {handle | handles | block, values: {TAG: value}}, blocks.delete {name} (its references too), purge, layout.set {name} (the space the next commands draw in), undo. Or {text}: one line typed at the command line (a command's prompts answered in turn; several lines run as a script). A command that fails leaves nothing of itself. Opening, creating, saving and closing a drawing are the tools open, new, save and close.",
+            "inputSchema": {"type": "object", "properties": {"document": doc, "command": {"type": "string", "description": "The command's id (list_commands)"}, "params": {"type": "object", "description": "The command's parameters"},
+                "text": {"type": "string", "description": "A command line instead of command and params"}}},
+            "annotations": rw}),
+        json!({"name": "batch", "description": "Run many commands in one call, in order: commands = [{command, params} or {text}, …], each as execute takes it. All or nothing: when one fails, nothing of the call is kept and the answer names it (failed_at); keepGoing: true keeps the ones that worked and reports each failure (a failed one is never kept in part). A stop (cancel) undoes the whole call. Returns each result.",
+            "inputSchema": {"type": "object", "properties": {"document": doc, "commands": {"type": "array", "items": {"type": "object"}, "description": "The commands, in order: {command, params} or {text}"},
+                "keepGoing": {"type": "boolean", "description": "Keep the commands that worked when one fails (default false: all or nothing)"}}, "required": ["commands"]},
+            "annotations": rw}),
+        json!({"name": "new", "description": "Start a new empty drawing (imperial, or metric: true) and make it active. Answers its `document` handle.",
+            "inputSchema": {"type": "object", "properties": {"metric": {"type": "boolean"}}}, "annotations": rw, "_meta": {"whiq/files": {"read": [], "opens": true}}}),
+        json!({"name": "open", "description": "Open a DWG (R13 to 2018+, i.e. AC1012–AC1032) or DXF (R12 to 2018, ASCII or binary) drawing and make it active. Answers its `document` handle and a short summary; inspect gives the details. A big file opens as a job (job_status). The drawing is also checked for what a save in its own format would drop (`would_drop`: said only when something would; `save_check` when the check could not be made).",
             "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "The file (inside the read root; relative names are looked up there)"}}, "required": ["path"]},
             "annotations": rw, "_meta": {"whiq/files": {"read": ["path"], "opens": true}}}),
-        json!({"name": "new_drawing", "description": "Start a new empty drawing (imperial, or metric: true). Answers its `document` handle.",
-            "inputSchema": {"type": "object", "properties": {"metric": {"type": "boolean"}}}, "annotations": rw, "_meta": {"whiq/files": {"read": [], "opens": true}}}),
-        json!({"name": "read_drawing", "description": "Read a drawing for an agent. section: summary (default: units, version, extents, layouts, layer/block counts, entity counts, title blocks, scale hints, text samples), takeoff (quantities in drawing units, per layer and totals: open lengths, closed perimeters and areas by type — HATCH listed but out of each total —, block reference counts by name, circle/text/dimension counts; model space by default; blocks read into by default; window: inside only unless crossing: true), text (every TEXT/MTEXT/attribute/multileader/table cell with layer, space, position, height; texts inside blocks too), dimensions (shown text and measured value, kind, layer, position), title_block (attributed block references ranked as title blocks, with every attribute and the block's fixed texts; plus texts on each layout sheet), entities (handles, types, layers, bounds; geometry: true adds the full geometry), layers, blocks, layouts (paper, viewports with scale), xrefs. Lists are windowed: limit (default 500) and continue_from; filters: space, layer, window, contains, type. format: json (default) or markdown (a table in the text block; the structured result stays JSON). Pass path instead of document to open and read in one call.",
+        json!({"name": "save", "description": "Write the drawing to a file; the format follows the extension (or `format`). dwg, dxf (version 2000–2018; binary: true for binary DXF) and dwt save the drawing, as AutoCAD's Save As: it is on that file after (without `path`: its own name in the write root). pdf (model, a layout, a list or all layouts — one page each; paper, landscape, scale, fit, window, lineweights), svg (one file per space; written in slices as it is made, so a big layout is not held whole in memory) and png write a copy and the drawing stays on its file; layers_off / layers_on / only_layers and blocks_as_boxes apply to them, and the picture limit in the instructions: a PDF is one file, a sheet is one picture of the whole space (its window only places it on the page), and if any sheet is over the limit no PDF is written and the answer names those sheets with their page numbers (sheet_numbers_over_limit, sheets_over_limit with each sheet's own figures); with several spaces (svg / png of space: all) a space over the limit says so in its own entry and the others are written. source opens a drawing first. A file already there is kept as OLD_<name> unless overwrite: true.",
+            "inputSchema": {"type": "object", "properties": {"document": doc, "source": {"type": "string", "description": "Open this drawing first"}, "path": {"type": "string", "description": "The file to write (its extension picks the format)"},
+                "format": {"type": "string", "enum": ["dwg", "dxf", "dwt", "pdf", "svg", "png"]}, "version": {"type": ["string", "integer"], "description": "dwg / dxf: 2000, 2004, 2007, 2010, 2013 or 2018"}, "binary": {"type": "boolean", "description": "dxf: binary DXF"},
+                "space": {"type": ["string", "array"], "description": "pdf / svg / png: model (default), a layout, a list, or all"}, "window": window,
+                "layers_off": {"type": ["string", "array"]}, "layers_on": {"type": ["string", "array"]}, "only_layers": {"type": ["string", "array"]}, "blocks_as_boxes": boxes,
+                "paper": {"type": "string"}, "landscape": {"type": "boolean"}, "scale": {"type": "number"}, "fit": {"type": "boolean"}, "lineweights": {"type": "boolean"},
+                "width": {"type": "integer", "minimum": 16, "maximum": 8192, "description": "svg / png pixels (default 1600 for svg, 2400 for png)"}, "height": {"type": "integer", "minimum": 16, "maximum": 8192}, "overwrite": {"type": "boolean"}}},
+            "annotations": writes, "_meta": {"whiq/files": {"read": ["source"], "opens": true}}}),
+        json!({"name": "close", "description": "Close a drawing (by `document`, default the active one) to free its memory. Unsaved changes are refused unless discard: true.",
+            "inputSchema": {"type": "object", "properties": {"document": doc, "discard": {"type": "boolean"}}}, "annotations": writes}),
+        json!({"name": "inspect", "description": "Read a drawing for an agent. section: summary (default: units, version, extents, layouts, layer/block counts, entity counts, title blocks, scale hints, text samples), takeoff (quantities in drawing units, per layer and totals: open lengths, closed perimeters and areas by type — HATCH listed but out of each total —, block reference counts by name, circle/text/dimension counts; model space by default; blocks read into by default; window: inside only unless crossing: true), text (every TEXT/MTEXT/attribute/multileader/table cell with layer, space, position, height; texts inside blocks too), dimensions (shown text and measured value, kind, layer, position), title_block (attributed block references ranked as title blocks, with every attribute and the block's fixed texts; plus texts on each layout sheet), entities (handles, types, layers, bounds; geometry: true adds the full geometry), layers, blocks, layouts (paper, viewports with scale), xrefs, find (text found as a CAD viewer's Find: `query` in TEXT/MTEXT/multileader/table text, attribute values and tags, dimension texts, block reference names, block, layer and layout names — `kinds` narrows them, match: exact; each hit names the entity handle, kind, layer, space and position, and the block it is inside). Lists are windowed: limit (default 500) and continue_from; filters: space, layer, window, contains, type. format: json (default) or markdown (a table in the text block; the structured result stays JSON). Pass path instead of document to open and read in one call.",
             "inputSchema": {"type": "object", "properties": {
                 "document": doc, "path": {"type": "string", "description": "Open this file first (if not open already)"},
-                "section": {"type": "string", "enum": ["summary", "takeoff", "text", "dimensions", "title_block", "entities", "layers", "blocks", "layouts", "xrefs"]},
+                "section": {"type": "string", "enum": ["summary", "takeoff", "text", "dimensions", "title_block", "entities", "layers", "blocks", "layouts", "xrefs", "find"]},
+                "query": {"type": "string", "description": "find: the text to find"},
+                "kinds": {"type": ["string", "array"], "description": "find: any of text, attribute, tag, dimension, block_reference, block, layer, layout (default all)"},
                 "crossing": {"type": "boolean", "description": "takeoff: with a window, count objects that cross it too (default false: only those inside)"},
                 "block_names": {"type": ["string", "array"], "description": "takeoff: only references of these blocks are counted and read into"},
                 "unit_override": {"type": "string", "description": "takeoff: the unit label when $INSUNITS is missing or wrong (relabels only; nothing is converted)"},
@@ -74,48 +103,53 @@ pub fn definitions() -> Vec<Value> {
                 "anonymous": {"type": "boolean", "description": "blocks: list anonymous (*U, *D) blocks too"},
                 "limit": {"type": "integer", "minimum": 1}, "format": {"type": "string", "enum": ["json", "markdown"]}}},
             "annotations": ro, "_meta": {"whiq/files": {"read": ["path"], "opens": true}}}),
-        json!({"name": "search_drawing", "description": "Find text in a drawing like a CAD viewer's Find: TEXT/MTEXT/multileader/table text, attribute values and tags, dimension texts, block reference names, block, layer and layout names. Each hit names the entity handle, kind, layer, space (Model or layout) and position, and the block it is inside.",
-            "inputSchema": {"type": "object", "properties": {"document": doc, "path": {"type": "string"}, "query": {"type": "string"}, "match": {"type": "string", "enum": ["contains", "exact"]},
-                "kinds": {"type": ["string", "array"], "description": "Any of text, attribute, tag, dimension, block_reference, block, layer, layout (default all)"},
-                "space": space, "layer": {"type": ["string", "array"]}, "window": window, "expand_blocks": {"type": "boolean"}, "limit": {"type": "integer", "minimum": 1, "description": "Hits a page (default 500)"}, "format": {"type": "string", "enum": ["json", "markdown"]}},
-                "required": ["query"]},
-            "annotations": ro, "_meta": {"whiq/files": {"read": ["path"], "opens": true}}}),
-        json!({"name": "render_preview", "description": "The Preview renderer: vector SVG of model space, a layout (space: name) or a layout viewport's model view (viewport: handle) — the extents or a window, split into tiles for big drawings (tiles: {cols, rows}; tile: [col, row] for one), layers switched with layers_off / layers_on / only_layers. Each primitive's layer is in <g data-layer> so a viewer can hide layers too. format: png gives a picture (an image block) for a visual check. Answers tiles while they fit the answer (continue_from for the rest); a tile larger than one answer is cut by structure, the whole tile in the file result_truncated names (smaller tiles or a window give whole ones); output writes them to files instead; path opens a drawing first. One picture draws at most 2,000,000 block pieces (every copy of a block and every object in it, nested blocks counted). A picture that would need more is NOT made: no picture comes back and no file is written (a file already at the output path is left as it is). The answer is a refusal (code too_large) saying how many block pieces the picture needs (blocks_expanded_total), the limit (blocks_expanded_limit) and the ways to a complete picture that leave the drawing as it is, each with what it leaves and whether that fits one picture: layers_that_reduce (the layer the block references are on switched off, with layers_off / only_layers; reference_layers lists them), heaviest_blocks (the heaviest blocks by name, the biggest saving first, each with what is left if that block is drawn as outline boxes, listed down to the point where drawing all of them as boxes fits, and heaviest_blocks_all_boxed; when even every block as boxes does not fit, all of them are listed and it says so), windows or tiles where they help, and largest_object when one object alone needs more than the limit (windows cannot split it: only layers or boxes reduce it, and boxes do not apply to a dimension). Every figure is worked out before anything is drawn. Each entry of layers_that_reduce and heaviest_blocks has saves (what the count falls by; the words \"more than can be counted\" when it overflows) and, when the count is a number, blocks_expanded_total_if_off / blocks_expanded_total_if_boxed and fits_one_picture; a saturated total still lists the blocks that save (the ones that overflow first) so the way out is visible; left_cannot_be_counted: true marks an entry whose remainder is past what can be worked out, and a way that leaves 0 is an empty picture, never said to fit. The whole refusal, measured as it is answered, is kept within the answer budget (the answer rule: 131,072 characters) as far as the fixed text and one entry of each list allow: the lists are shown as many as fit, the heaviest first: layers_that_reduce_more / heaviest_blocks_more say how many more there are; draw the listed blocks as boxes and call again to list the next ones. With tiles each tile is its own picture: the tiles that fit are drawn (and written with output) and a tile over the limit has picture_made: false and its own refusal in refused; with only one picture asked for, the refusal is the call's error. A picture under the limit is drawn whole and says blocks_expanded_total. blocks_as_boxes: a LIST of block names (a string is refused; names as read_drawing section \"blocks\" lists them, any case; a name that is not a block of the drawing is refused) draws every reference to a named block, at any nesting depth, as ONE outline of its extents (the block's extents under the reference's transform: a rotated reference gives a rotated rectangle; an array of references, a MINSERT, is one outline of the whole array) on the reference's own layer and colour instead of everything the reference draws (its contents AND its attribute texts are not drawn), and counts one block piece; the answer names blocks_drawn_as_boxes (each block and outlines_drawn, how many outlines were drawn: a block with nothing visible in it draws none) with a note on what the outline covers (layers that are off or frozen in the drawing are left out; layers frozen only in one layout viewport, or marked do-not-plot in a PDF, are not subtracted, so there the outline can be larger than what the block would draw, never smaller). The drawing itself is never changed. Field types: blocks_expanded_total, largest_object.blocks_expanded_total, layers_that_reduce[].blocks_expanded_total_if_off and heaviest_blocks[].blocks_expanded_total_if_boxed (and heaviest_blocks_all_boxed.blocks_expanded_total) are each a JSON number up to 2^53, a decimal string above 2^53 (JSON clients lose precision there), or the words \"more than can be counted (nested references multiply past 1.8e19)\" when the count overflows (then no number of windows is given); blocks_expanded_limit is the limit (a number). A window or a tile is a picture of its own that expands only the objects reaching it, so a drawing with more block content than that comes whole as tiles (tiles with output, one file each), as layer passes (layers_off / only_layers: the layer the block references are on, not the layers of their contents) or with its heaviest blocks drawn as boxes. One object (a MINSERT, a block holding a whole plan) that alone needs more than the limit is expanded whole in every window touching it. Reading, search, measuring and extents never make a picture and are not limited. A layout is built whole, so draw the model space its viewports show (viewport: handle) in tiles instead. A block array (MINSERT) is drawn with at most 10,000 columns and 10,000 rows: an answer says arrays_clamped when one was drawn short.",
+        json!({"name": "render", "description": "Draw a drawing: vector SVG of model space, a layout (space: name) or a layout viewport's model view (viewport: handle) — the extents or a window, split into tiles for big drawings (tiles: {cols, rows}; tile: [col, row] for one), layers switched with layers_off / layers_on / only_layers, blocks drawn as boxes with blocks_as_boxes. Each primitive's layer is in <g data-layer> so a viewer can hide layers too. format: png gives a picture (an image block) for a visual check. Answers tiles while they fit the answer (continue_from for the rest); a tile larger than one answer is cut by structure, the whole tile in the file result_truncated names (smaller tiles or a window give whole ones); output writes them to files instead; path opens a drawing first. The picture limit in the instructions holds: with tiles each tile is its own picture — the tiles that fit are drawn (and written with output) and a tile over the limit has picture_made: false and its own refusal in refused; with only one picture asked for, the refusal is the call's error. A layout is built whole, so draw the model space its viewports show (viewport: handle) in tiles instead. The drawing itself is never changed.",
             "inputSchema": {"type": "object", "properties": {"document": doc, "path": {"type": "string", "description": "Open this drawing first"},
                 "space": {"type": "string"}, "viewport": {"type": ["string", "integer"]}, "window": window,
                 "tiles": {"type": ["object", "array", "integer"]}, "tile": {"type": "array"},
                 "layers_off": {"type": ["string", "array"]}, "layers_on": {"type": ["string", "array"]}, "only_layers": {"type": ["string", "array"]},
-                "blocks_as_boxes": {"type": ["string", "array"], "description": "Block names whose references are drawn as one outline box of their extents each instead of their contents"},
+                "blocks_as_boxes": boxes,
                 "format": {"type": "string", "enum": ["svg", "png"]}, "width": {"type": "integer", "minimum": 16, "maximum": 8192, "description": "Pixels (default 1600)"}, "height": {"type": "integer", "minimum": 16, "maximum": 8192},
                 "background": {"type": "string", "enum": ["light", "dark"]}, "lineweights": {"type": "boolean"},
                 "output": {"type": "string", "description": "Write the SVG/PNG file(s) here (tiles get -c<col>r<row>) instead of answering them"}}},
             "annotations": ro, "_meta": {"whiq/files": {"read": ["path"], "opens": true}}}),
-        json!({"name": "export", "description": "Write the drawing in another format: dxf (version 2000–2018, binary: true for binary DXF), dwg (2000–2018), pdf (model, a layout, a list or all layouts — one page each; paper, scale, window, lineweights), svg (one file per space), png. DWG→DXF, DWG/DXF→PDF and →SVG. A file already there is kept as OLD_<name> unless overwrite: true. SVG is written to the file in slices as it is made: model space in slices of objects in draw order, and a paper-space layout the same (its own objects and each viewport's model-space contents in draw order, each viewport's clip applied), so a big layout is not held whole in memory. One picture draws at most 2,000,000 block pieces (every copy of a block and every object in it, nested blocks counted). An svg / png / pdf that would need more is NOT made: no file is written (a file already at the path is left as it is, not renamed) and the answer is a refusal (code too_large) saying how many block pieces it needs (blocks_expanded_total), the limit (blocks_expanded_limit) and the ways to a complete one that leave the drawing as it is, each with what it leaves and whether that fits one picture: layers_that_reduce (the layer the block references are on switched off, layers_off / only_layers), heaviest_blocks (the heaviest blocks by name, the biggest saving first, each with what is left if that block is drawn as outline boxes, down to the point where drawing all of them as boxes fits, with heaviest_blocks_all_boxed; when even every block as boxes does not fit all are listed and it says so), a window per region (svg / png) where windows help, and largest_object when one object alone needs more than the limit (windows cannot split it). Every figure is worked out before anything is drawn. Each entry of layers_that_reduce and heaviest_blocks has saves (what the count falls by; the words \"more than can be counted\" when it overflows) and, when the count is a number, blocks_expanded_total_if_off / blocks_expanded_total_if_boxed and fits_one_picture; a saturated total still lists the blocks that save (the ones that overflow first) so the way out is visible; left_cannot_be_counted: true marks an entry whose remainder is past what can be worked out, and a way that leaves 0 is an empty picture, never said to fit. The whole refusal, measured as it is answered, is kept within the answer budget (the answer rule: 131,072 characters) as far as the fixed text and one entry of each list allow: the lists are shown as many as fit, the heaviest first: layers_that_reduce_more / heaviest_blocks_more say how many more there are; draw the listed blocks as boxes and call again to list the next ones. A PDF is one file: a sheet is one picture of the whole space (its window only places it on the page, it does not leave out block references outside it), and if any sheet is over the limit no PDF is written and the answer names the sheets over the limit with their page numbers (sheet_numbers_over_limit, sheets_over_limit with each sheet's own figures). With several spaces (svg / png of space: all) a space over the limit says so in its own entry and the others are written. blocks_as_boxes: a LIST of block names (svg, png and pdf; a string is refused; names as read_drawing section \"blocks\" lists them, any case; a name that is not a block of the drawing is refused) draws every reference to a named block, at any nesting depth, as ONE outline of its extents (the block's extents under the reference's transform: a rotated reference gives a rotated rectangle; an array of references, a MINSERT, is one outline of the whole array) on the reference's own layer and colour instead of everything the reference draws (its contents AND its attribute texts are not drawn), and counts one block piece; the answer names blocks_drawn_as_boxes (each block and outlines_drawn, how many outlines were drawn: a block with nothing visible in it draws none) with a note on what the outline covers (layers that are off or frozen in the drawing are left out; layers frozen only in one layout viewport, or marked do-not-plot in a PDF, are not subtracted, so there the outline can be larger than what the block would draw, never smaller). The drawing itself is never changed. A picture under the limit is drawn whole and says blocks_expanded_total. Field types: blocks_expanded_total, largest_object.blocks_expanded_total, layers_that_reduce[].blocks_expanded_total_if_off and heaviest_blocks[].blocks_expanded_total_if_boxed (and heaviest_blocks_all_boxed.blocks_expanded_total) are each a JSON number up to 2^53, a decimal string above 2^53 (JSON clients lose precision there), or the words \"more than can be counted (nested references multiply past 1.8e19)\" when the count overflows (then no number of windows is given); blocks_expanded_limit is the limit (a number). Ways to a complete picture: export svg / png once per window (a window expands only the objects reaching it, each export is its own picture), layers_off / only_layers for a pass per layer set (the layer the block references are on), or blocks_as_boxes; one object that alone needs more than the limit is not split by windows. A block array (MINSERT) is drawn with at most 10,000 columns and 10,000 rows: an answer says arrays_clamped when one was drawn short.",
-            "inputSchema": {"type": "object", "properties": {"document": doc, "source": {"type": "string", "description": "Open this drawing first"}, "path": {"type": "string", "description": "The file to write (its extension picks the format)"},
-                "format": {"type": "string", "enum": ["dxf", "dwg", "pdf", "svg", "png"]}, "version": {"type": ["string", "integer"]}, "binary": {"type": "boolean"},
-                "space": {"type": ["string", "array"], "description": "model (default), a layout, a list, or all"}, "window": window,
-                "layers_off": {"type": ["string", "array"]}, "layers_on": {"type": ["string", "array"]}, "only_layers": {"type": ["string", "array"]},
-                "blocks_as_boxes": {"type": ["string", "array"], "description": "svg, png, pdf: block names whose references are drawn as one outline box of their extents each instead of their contents"},
-                "paper": {"type": "string"}, "landscape": {"type": "boolean"}, "scale": {"type": "number"}, "fit": {"type": "boolean"}, "lineweights": {"type": "boolean"},
-                "width": {"type": "integer", "minimum": 16, "maximum": 8192, "description": "svg / png pixels (default 1600 for svg, 2400 for png)"}, "height": {"type": "integer", "minimum": 16, "maximum": 8192}, "overwrite": {"type": "boolean"}},
-                "required": ["path"]},
-            "annotations": writes, "_meta": {"whiq/files": {"read": ["source"], "opens": true}}}),
-        json!({"name": "edit", "description": "Change a drawing with many operations in one call (all or nothing by default: atomic: false keeps the ones that worked; a failed one is never kept in part). Each op: {op: \"command\", command, params} runs any CADCraft command (list_commands names them; e.g. line {points}, circle {center, radius}, text {at, text, height}, mtext, pline, hatch, dimlinear, insert {name, at}, move, copy, rotate, scale, mirror, erase {handles}, properties.set {handles, layer, color, …}, layer.new / layer.set / layer.delete, block {name, base, handles}, rename {table, from, to}, purge, layout.set {name}); {op: \"cmdline\", text} types at the command line; shorthands: add {type, …params}, delete {handles}, set_text {handle, text}, set_attributes {handle | block, values: {TAG: value}}, set_properties {handles, …}, layer {action: new|set|delete|current|rename, name, …} (action set when not given), block {action: define|insert|delete|rename, …} (define when not given; delete removes the block's references too unless references: false), space {name}, undo. Paths in params stay inside the roots; open/save/close are the server's own tools.",
-            "inputSchema": {"type": "object", "properties": {"document": doc, "ops": {"type": "array"}, "atomic": {"type": "boolean"}, "space": {"type": "string", "description": "Make this space current first (Model or a layout)"},
-                "command": {"type": "string", "description": "One command without ops (with params)"}, "params": {"type": "object"}, "text": {"type": "string", "description": "One command line without ops"}}},
-            "annotations": rw}),
-        json!({"name": "list_commands", "description": "The CADCraft commands edit can run: id, label, aliases and parameter docs; filter by a substring. 300 a page (limit sets another; continue_from for the next).",
-            "inputSchema": {"type": "object", "properties": {"filter": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "description": "Commands a page (default 300)"}}}, "annotations": ro}),
-        json!({"name": "save_drawing", "description": "Save the drawing as DWG or DXF (by the extension; version 2000–2018). Without a path: its own name in the write root. A file already there is kept as OLD_<name> unless overwrite: true.",
-            "inputSchema": {"type": "object", "properties": {"document": doc, "path": {"type": "string"}, "version": {"type": ["string", "integer"]}, "binary": {"type": "boolean"}, "overwrite": {"type": "boolean"}, "blocks_as_boxes": {"type": ["string", "array"], "description": "Not used by a drawing file: it applies only when a picture or PDF is made, and the answer says so"}}},
-            "annotations": writes}),
-        json!({"name": "close_drawing", "description": "Close a drawing. Unsaved changes are refused unless discard: true.",
-            "inputSchema": {"type": "object", "properties": {"document": doc, "discard": {"type": "boolean"}}}, "annotations": writes}),
-        json!({"name": "roundtrip_check", "description": "Write the drawing as DXF or DWG in memory, read it back and compare: entities per space and type, layers, blocks, layouts and texts. Says what a save would lose.",
-            "inputSchema": {"type": "object", "properties": {"document": doc, "path": {"type": "string"}, "format": {"type": "string", "enum": ["dxf", "dwg"]}, "version": {"type": ["string", "integer"]}}},
-            "annotations": ro, "_meta": {"whiq/files": {"read": ["path"], "opens": false}}}),
     ]
 }
+
+/// The limit every picture is held to (render; save as pdf, svg or png), said once in the instructions (item 29.9, S4).
+pub const PICTURE_LIMIT: &str = "The picture limit: one picture draws at most 2,000,000 block pieces (every copy of a block and every \
+object in it, nested blocks counted). A picture (render; save as pdf, svg or png) that would need more is NOT made: no picture comes \
+back and no file is written (a file already at the path is left as it is, not renamed). The answer is a refusal (code too_large) \
+saying how many block pieces it needs (blocks_expanded_total), the limit (blocks_expanded_limit) and the ways to a complete picture \
+that leave the drawing as it is, each with what it leaves and whether that fits one picture: layers_that_reduce (the layer the block \
+references are on switched off, with layers_off / only_layers; reference_layers lists them), heaviest_blocks (the heaviest blocks by \
+name, the biggest saving first, each with what is left if that block is drawn as outline boxes, listed down to the point where \
+drawing all of them as boxes fits, and heaviest_blocks_all_boxed; when even every block as boxes does not fit, all of them are listed \
+and it says so), windows or tiles where they help, and largest_object when one object alone needs more than the limit (windows \
+cannot split it: only layers or boxes reduce it, and boxes do not apply to a dimension). Every figure is worked out before anything \
+is drawn. Each entry of layers_that_reduce and heaviest_blocks has saves (what the count falls by; the words \"more than can be \
+counted\" when it overflows) and, when the count is a number, blocks_expanded_total_if_off / blocks_expanded_total_if_boxed and \
+fits_one_picture; a saturated total still lists the blocks that save (the ones that overflow first) so the way out is visible; \
+left_cannot_be_counted: true marks an entry whose remainder is past what can be worked out, and a way that leaves 0 is an empty \
+picture, never said to fit. The whole refusal is kept within the answer rule as far as the fixed text and one entry of each list \
+allow: the lists are shown as many as fit, the heaviest first: layers_that_reduce_more / heaviest_blocks_more say how many more there \
+are; draw the listed blocks as boxes and call again to list the next ones. A picture under the limit is drawn whole and says \
+blocks_expanded_total. blocks_as_boxes (a LIST of block names; a string is refused; names as inspect section \"blocks\" lists them, any \
+case; a name that is not a block of the drawing is refused) draws every reference to a named block, at any nesting depth, as ONE \
+outline of its extents (under the reference's transform: a rotated reference gives a rotated rectangle; an array of references, a \
+MINSERT, is one outline of the whole array) on the reference's own layer and colour instead of everything the reference draws (its \
+contents AND its attribute texts), and counts one block piece; the answer names blocks_drawn_as_boxes (each block and outlines_drawn: a \
+block with nothing visible in it draws none) with a note on what the outline covers (layers off or frozen in the drawing are left \
+out; layers frozen only in one layout viewport, or marked do-not-plot in a PDF, are not subtracted, so there the outline can be \
+larger than what the block would draw, never smaller). Field types: blocks_expanded_total, largest_object.blocks_expanded_total, \
+layers_that_reduce[].blocks_expanded_total_if_off and heaviest_blocks[].blocks_expanded_total_if_boxed (and \
+heaviest_blocks_all_boxed.blocks_expanded_total) are each a JSON number up to 2^53, a decimal string above 2^53, or the words \"more \
+than can be counted (nested references multiply past 1.8e19)\" when the count overflows (then no number of windows is given); \
+blocks_expanded_limit is a number. A window or a tile is a picture of its own that expands only the objects reaching it, so a drawing \
+with more block content than that comes whole as tiles, windows, layer passes or with its heaviest blocks drawn as boxes; one object \
+that alone needs more than the limit is expanded whole in every window touching it. Reading, finding, measuring and extents never make \
+a picture and are not limited. A block array (MINSERT) is drawn with at most 10,000 columns and 10,000 rows: an answer says \
+arrays_clamped when one was drawn short.";
 
 /// $INSUNITS as short unit names (the take-off's `unit`).
 // (item 26, fault I3: codes 21–24, the US survey units, were labelled "unitless" / "not set" while the summary named them)
@@ -128,7 +162,7 @@ const UNIT_SHORT: &[&str] = &[
 #[derive(Default)]
 pub struct Engine {
     pub docs: Docs,
-    /// The `edit` call under way and its document as it was before the call: a call that stops
+    /// The `execute` or `batch` call under way and its document as it was before the call: a call that stops
     /// part way (an error, a cancel, a panic) is undone whole ([`Engine::undo_interrupted_call`]).
     call: Option<Before>,
 }
@@ -213,7 +247,7 @@ impl Engine {
 
     pub fn call(&mut self, name: &str, a: &Value, ctx: &Ctx) -> Result<Reply, ToolError> {
         match name {
-            "open_drawing" => {
+            "open" => {
                 let path = need(a, "path", "{path: \"plan.dwg\"}")?;
                 let i = self.open_path(path, ctx)?;
                 let d = &self.docs.list[i];
@@ -225,23 +259,33 @@ impl Engine {
                 v["blocks"] = json!(dr.blocks.values().filter(|b| !b.anonymous).count());
                 v["release"] = json!(d.version.as_deref().map(read::version_name));
                 v["warnings"] = json!(dr.read_notes);
-                v["next_step"] = json!("read_drawing {section: \"summary\"} for units, layouts and title blocks; render_preview to look at it");
+                v["next_step"] = json!("inspect {section: \"summary\"} for units, layouts and title blocks; render to look at it");
+                // (item 29.9, owner D2 A as for the Office engines) what a save in the file's own format would drop, said at once
+                match save_check(d, ctx) {
+                    Ok(None) => {}
+                    Ok(Some(problems)) => {
+                        v["would_drop"] = problems;
+                        v["next_step"] = json!("a save would drop what would_drop lists: tell the user before editing, or keep the original file");
+                    }
+                    Err(e) if e.code == code::CANCELLED => return Err(e),
+                    Err(e) => v["save_check"] = json!(format!("what a save would drop could not be checked: {}", e.reason)),
+                }
                 Ok(Reply::json(v))
             }
-            "new_drawing" => {
+            "new" => {
                 let mut session = Session::empty();
                 session.new_drawing(flag(a, "metric").unwrap_or(false));
                 let d = self.docs.add(session, None, "new", None, 0);
                 Ok(Reply::json(d.info(ctx.roots())))
             }
-            "close_drawing" => {
+            "close" => {
                 let i = self.docs.index(a)?;
                 let d = &self.docs.list[i];
                 if d.dirty() && !flag(a, "discard").unwrap_or(false) {
                     return Err(ToolError::new(
                         code::INVALID_REQUEST,
                         format!("{} has unsaved changes", d.handle),
-                        "save_drawing first, or close_drawing with discard: true to drop them",
+                        "save first, or close with discard: true to drop them",
                     )
                     .with("document", json!(d.handle)));
                 }
@@ -250,12 +294,12 @@ impl Engine {
                     json!({"closed": d.handle, "name": d.name(), "open_documents": self.docs.list.iter().map(|x| x.handle.clone()).collect::<Vec<_>>()}),
                 ))
             }
-            "read_drawing" => self.read(a, ctx),
-            "search_drawing" => self.search(a, ctx),
-            "render_preview" => self.render(a, ctx),
-            "export" => self.export(a, ctx),
-            "save_drawing" => self.save(a, ctx),
-            "edit" => self.edit(a, ctx),
+            "inspect" if s(a, "section").is_some_and(|x| x.eq_ignore_ascii_case("find")) => self.search(a, ctx),
+            "inspect" => self.read(a, ctx),
+            "render" => self.render(a, ctx),
+            "save" => self.save_any(a, ctx),
+            "execute" => self.execute(a, ctx),
+            "batch" => self.batch(a, ctx),
             "list_commands" => {
                 let f = s(a, "filter").map(str::to_ascii_lowercase);
                 let session = Session::new();
@@ -279,9 +323,33 @@ impl Engine {
                 // answered none and the same continue_from for ever) — why: item 26 rule 4, "Defaults - agreed" — arbitrary by agreement.
                 Ok(Reply::json(Value::Object(read::page("commands", all, from, usize_arg(a, "limit", 300)))))
             }
-            "roundtrip_check" => self.roundtrip(a, ctx),
             other => Err(ToolError::new(code::NOT_FOUND, format!("unknown tool `{other}`"), "call tools/list")),
         }
+    }
+
+    /// The handles open now, each with its file, how often it was saved to a drawing file and its drawing as it is (WHIQ item 29.9:
+    /// an answer says what the call did to the open drawings, `documents_touched`, from these taken before and after it).
+    pub fn marks(&self) -> Vec<DocMark> {
+        self.docs
+            .list
+            .iter()
+            .map(|d| {
+                let st = d.session.state().ok();
+                DocMark {
+                    handle: d.handle.clone(),
+                    path: d.source.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                    saves: d.saves,
+                    drawing: st.map(|st| st.drawing().clone()),
+                    // the Block Editor's drawing while it is open with changes not yet put in its block (they are the drawing's changes too)
+                    editing: st.filter(|st| st.block_unsaved()).map(|st| st.doc.clone()),
+                }
+            })
+            .collect()
+    }
+
+    /// The drawing a call without `document` acts on.
+    pub fn active_handle(&self) -> Option<String> {
+        self.docs.index(&json!({})).ok().map(|i| self.docs.list[i].handle.clone())
     }
 
     fn read(&mut self, a: &Value, ctx: &Ctx) -> Result<Reply, ToolError> {
@@ -317,7 +385,7 @@ impl Engine {
                     .collect();
                 v["text_samples"] = json!(samples);
                 v["text_samples_note"] = json!(format!(
-                    "the first {} of {} texts outside blocks, each to 200 characters; read_drawing section \"text\" reads every text",
+                    "the first {} of {} texts outside blocks, each to 200 characters; inspect section \"text\" reads every text",
                     samples.len(),
                     all.len()
                 ));
@@ -411,13 +479,13 @@ impl Engine {
                 return Err(ToolError::new(
                     code::INVALID_ARGUMENT,
                     format!("unknown section `{other}`"),
-                    "use summary, text, dimensions, title_block, entities, layers, blocks, layouts or xrefs",
+                    "use summary, takeoff, text, dimensions, title_block, entities, layers, blocks, layouts, xrefs or find",
                 )
                 .with(
                     "closest",
                     json!(super::contract::closest(
                         other,
-                        ["summary", "text", "dimensions", "title_block", "entities", "layers", "blocks", "layouts", "xrefs"],
+                        ["summary", "takeoff", "text", "dimensions", "title_block", "entities", "layers", "blocks", "layouts", "xrefs", "find"],
                         3
                     )),
                 ));
@@ -431,7 +499,7 @@ impl Engine {
     }
 
     fn search(&mut self, a: &Value, ctx: &Ctx) -> Result<Reply, ToolError> {
-        let query = need(a, "query", "{query: \"FIRE\"}")?.to_string();
+        let query = need(a, "query", "{section: \"find\", query: \"FIRE\"}")?.to_string();
         let i = self.target(a, "path", ctx)?;
         let doc = &self.docs.list[i];
         let d = doc.drawing()?;
@@ -451,6 +519,7 @@ impl Engine {
         let mut o = read::page("hits", hits, usize_arg(a, "continue_from", 0), usize_arg(a, "limit", 500));
         o.insert("document".into(), json!(doc.handle));
         o.insert("query".into(), json!(query));
+        o.insert("section".into(), json!("find"));
         let v = Value::Object(o);
         let markdown = s(a, "format").is_some_and(|f| f.eq_ignore_ascii_case("markdown")).then(|| "search".to_string());
         Ok(Reply { value: v, extra: Vec::new(), text: None, trim: true, markdown })
@@ -594,6 +663,7 @@ impl Engine {
         Ok(Reply { value: v, extra, text: None, trim: false, markdown: None })
     }
 
+    /// `save` as pdf, svg or png: a copy; the drawing stays on its file.
     fn export(&mut self, a: &Value, ctx: &Ctx) -> Result<Reply, ToolError> {
         let path = need(a, "path", "{path: \"plan.pdf\"}")?.to_string();
         let i = self.target(a, "source", ctx)?;
@@ -619,37 +689,6 @@ impl Engine {
         let mut saved = Vec::new();
         ctx.stage(&format!("writing {fmt}"), 0);
         match fmt.as_str() {
-            "dxf" | "dwg" => {
-                let version = match a.get("version") {
-                    None | Some(Value::Null) => None,
-                    Some(v) => {
-                        let t = match v {
-                            Value::Number(n) => n.to_string(),
-                            other => other.as_str().unwrap_or("").to_string(),
-                        };
-                        Some(cadcraft_io::Version::parse(&t).ok_or_else(|| {
-                            ToolError::new(code::INVALID_ARGUMENT, format!("unknown version `{t}`"), "use 2000, 2004, 2007, 2010, 2013 or 2018")
-                        })?)
-                    }
-                };
-                // (item 26, C42: binary is DXF's; with DWG it was ignored without a word)
-                if flag(a, "binary") == Some(true) && fmt != "dxf" {
-                    return Err(ToolError::new(code::INVALID_ARGUMENT, format!("`binary` is for DXF only; this export is {fmt}"), "leave binary out for DWG, or export as dxf"));
-                }
-                let opts = cadcraft_io::SaveOptions { version, binary: flag(a, "binary").unwrap_or(false) };
-                let bytes = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cadcraft_io::write_with(d, &file, &opts)))
-                    .map_err(|_| ToolError::new(code::FAILED, "the writer failed on this drawing", "try DXF, or another version"))?
-                    .map_err(|e| ToolError::new(code::FAILED, e.to_string(), "try DXF, or another version"))?;
-                let p = ctx.resolve(&file.to_string_lossy(), Access::Write)?;
-                let kept = write_file(&p, &bytes, policy)?;
-                // (item 26 rule 4: the version written is said, and whether it was the default — the drawing's own, a DWG at least 2004)
-                let mut e = saved_entry(ctx.roots(), &p, bytes.len(), &fmt, kept.as_ref());
-                e["version"] = json!(cadcraft_io::written_version(d, fmt == "dwg", version).year());
-                if version.is_none() {
-                    e["version_default_used"] = json!(if fmt == "dwg" { "the version of the file the drawing came from (2018 for a new drawing), at least 2004" } else { "the version of the file the drawing came from (2018 for a new drawing)" });
-                }
-                saved.push(e);
-            }
             "pdf" => {
                 let mut o = Map::new();
                 for k in ["paper", "landscape", "scale", "fit", "lineweights", "window", "center", "margins"] {
@@ -800,40 +839,84 @@ impl Engine {
                 each().map_err(|e| with_written(e, &saved))?;
             }
             other => {
-                return Err(ToolError::new(
-                    code::UNSUPPORTED,
-                    format!("CADCraft does not export `{other}`"),
-                    "use dxf, dwg, pdf, svg or png (from the path's extension or `format`)",
-                ));
+                return Err(ToolError::new(code::UNSUPPORTED, format!("CADCraft does not write `{other}` as a picture"), "use pdf, svg or png"));
             }
         }
-        let mut v = json!({"document": doc.handle, "format": fmt, "saved": saved});
-        // A drawing file is saved complete: `blocks_as_boxes` applies to pictures only, and the answer says it was not used.
-        if matches!(fmt.as_str(), "dxf" | "dwg") && a.get("blocks_as_boxes").is_some_and(|b| !b.is_null()) {
-            v["blocks_as_boxes_used"] = json!(false);
-            v["blocks_as_boxes_note"] = json!(cadcraft_engine::BOXES_NOT_USED);
+        Ok(Reply::json(json!({"document": doc.handle, "format": fmt, "saved": saved, "note": "a copy: the drawing stays on its own file"})))
+    }
+
+    /// `save`: a drawing format (dwg, dxf, dwt) saves the drawing there, as AutoCAD's Save As; pdf, svg and png write a copy
+    /// (`export`). The format is `format`, else the path's extension, else the drawing's own.
+    fn save_any(&mut self, a: &Value, ctx: &Ctx) -> Result<Reply, ToolError> {
+        let ext = s(a, "path").and_then(|p| Path::new(p).extension()).map(|e| e.to_string_lossy().to_ascii_lowercase());
+        let fmt = s(a, "format").map(str::to_ascii_lowercase).or(ext).unwrap_or_default();
+        let given = |k: &str| a.get(k).is_some_and(|v| !v.is_null());
+        match fmt.as_str() {
+            "pdf" | "svg" | "png" => {
+                if let Some(k) = ["version", "binary"].into_iter().find(|k| given(k)) {
+                    return Err(ToolError::new(
+                        code::INVALID_ARGUMENT,
+                        format!("`{k}` is for a dwg or dxf save; a {fmt} has none"),
+                        "leave it out; nothing was written",
+                    ));
+                }
+                self.export(a, ctx)
+            }
+            "" | "dwg" | "dxf" | "dwt" => {
+                // (a drawing file is the whole drawing: what only a picture or PDF reads is refused, not passed over — item 26 rule 1)
+                const PICTURE_ONLY: &[&str] =
+                    &["space", "window", "layers_off", "layers_on", "only_layers", "paper", "landscape", "scale", "fit", "lineweights", "width", "height"];
+                if let Some(k) = PICTURE_ONLY.iter().find(|k| given(k)) {
+                    return Err(ToolError::new(
+                        code::INVALID_ARGUMENT,
+                        format!("`{k}` is for a pdf, svg or png; a drawing file is saved whole"),
+                        "leave it out to save the drawing, or save as .pdf / .svg / .png for a picture; nothing was written",
+                    ));
+                }
+                self.save(a, ctx)
+            }
+            other => Err(ToolError::new(
+                code::UNSUPPORTED,
+                format!("CADCraft does not save `{other}`"),
+                "save as dwg, dxf or dwt (the drawing is on that file after) or pdf, svg or png (a copy)",
+            )),
         }
-        Ok(Reply::json(v))
     }
 
     fn save(&mut self, a: &Value, ctx: &Ctx) -> Result<Reply, ToolError> {
-        let i = self.docs.index(a)?;
+        let i = self.target(a, "source", ctx)?;
         let caller = ctx.caller.clone().or_else(|| ctx.settings.author.clone());
         let doc = &mut self.docs.list[i];
-        let path = match s(a, "path") {
-            Some(p) => p.to_string(),
+        let mut path = match s(a, "path") {
+            Some(p) => std::path::PathBuf::from(p),
             None => match doc.source.as_ref().and_then(|p| p.file_name()) {
-                Some(n) => n.to_string_lossy().into_owned(),
-                None => format!("{}.dwg", doc.name().trim_end_matches(".dwg").trim_end_matches(".dxf")),
+                Some(n) => std::path::PathBuf::from(n),
+                None => std::path::PathBuf::from(format!("{}.dwg", doc.name().trim_end_matches(".dwg").trim_end_matches(".dxf"))),
             },
         };
+        if let Some(f) = s(a, "format").map(str::to_ascii_lowercase)
+            && path.extension().is_none_or(|e| !e.to_string_lossy().eq_ignore_ascii_case(&f))
+        {
+            path.set_extension(&f);
+        }
+        let path = path.to_string_lossy().into_owned();
         let ext = Path::new(&path).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         if !["dwg", "dxf", "dwt"].contains(&ext.as_str()) {
             return Err(ToolError::new(
                 code::INVALID_ARGUMENT,
-                format!("save_drawing writes DWG or DXF, not `{ext}`"),
-                "use export for pdf, svg or png; or give a .dwg / .dxf path",
+                format!("`{path}` has no drawing extension"),
+                "give a path ending .dwg, .dxf or .dwt (or `format`); pdf, svg and png write a copy",
             ));
+        }
+        // (item 26, C42: binary is DXF's; with DWG it was ignored without a word)
+        if flag(a, "binary") == Some(true) && ext != "dxf" {
+            return Err(ToolError::new(code::INVALID_ARGUMENT, format!("`binary` is for DXF only; this save is {ext}"), "leave binary out, or save as .dxf"));
+        }
+        // a version the writer has not is refused before any file is touched or the drawing stamped
+        if let Some(t) = a.get("version").filter(|v| !v.is_null()).map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
+            && cadcraft_io::Version::parse(&t).is_none()
+        {
+            return Err(ToolError::new(code::INVALID_ARGUMENT, format!("unknown version `{t}`"), "use 2000, 2004, 2007, 2010, 2013 or 2018; nothing was written"));
         }
         let p = ctx.resolve(&path, Access::Write)?;
         let mut kept = None;
@@ -869,11 +952,22 @@ impl Engine {
         let bytes = r["bytes"].as_u64().unwrap_or(0);
         // The drawing now lives in the saved file (as after Save As).
         doc.source = Some(p.clone());
+        doc.saves += 1;
         doc.format = ext.replace("dwt", "dwg");
         doc.version =
             r["version"].as_u64().and_then(|y| cadcraft_io::Version::parse(&y.to_string())).map(|v| v.code().to_string()).or(doc.version.clone());
         let mut v = doc.info(ctx.roots());
-        v["saved"] = json!([saved_entry(ctx.roots(), &p, usize::try_from(bytes).unwrap_or(0), &ext, kept.as_ref())]);
+        let mut saved = saved_entry(ctx.roots(), &p, usize::try_from(bytes).unwrap_or(0), &ext, kept.as_ref());
+        saved["version"] = r["version"].clone();
+        // (item 26 rule 4: the version written is said, and whether it was the default — the drawing's own, a DWG at least 2004)
+        if a.get("version").is_none_or(Value::is_null) {
+            saved["version_default_used"] = json!(if ext == "dxf" {
+                "the version of the file the drawing came from (2018 for a new drawing)"
+            } else {
+                "the version of the file the drawing came from (2018 for a new drawing), at least 2004"
+            });
+        }
+        v["saved"] = json!([saved]);
         v["version"] = r["version"].clone();
         if r.get("blocks_as_boxes_note").is_some() {
             v["blocks_as_boxes_used"] = json!(false);
@@ -881,51 +975,40 @@ impl Engine {
         }
         Ok(Reply::json(v))
     }
-
-    fn roundtrip(&mut self, a: &Value, ctx: &Ctx) -> Result<Reply, ToolError> {
-        let i = self.target(a, "path", ctx)?;
-        let doc = &self.docs.list[i];
-        let d = doc.drawing()?;
-        let fmt = s(a, "format").unwrap_or("dxf").to_ascii_lowercase();
-        let name = format!("roundtrip.{fmt}");
-        // (item 26, C22: an unknown version is refused as export refuses it; it was ignored and the drawing's own version used)
-        let version = match a.get("version").and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string()))) {
-            None => None,
-            Some(t) => Some(cadcraft_io::Version::parse(&t).ok_or_else(|| {
-                ToolError::new(code::INVALID_ARGUMENT, format!("unknown version `{t}`"), "use 2000, 2004, 2007, 2010, 2013 or 2018")
-            })?),
-        };
-        // What is compared is taken from each drawing in turn, and the copy read back is dropped
-        // before the comparison: at no point are the open drawing, the written file, the copy
-        // read back and their texts all held at once (C3: a 1.5-million-entity DXF went past
-        // 6.9 GB this way).
-        ctx.stage("comparing", 0);
-        let before = Modelled::of(d, ctx)?;
-        ctx.stage("writing", 0);
-        let bytes = cadcraft_io::write_with(d, &name, &cadcraft_io::SaveOptions { version, binary: false })
-            .map_err(|e| ToolError::new(code::FAILED, e.to_string(), "try the other format"))?;
-        let written = bytes.len();
-        ctx.check()?;
-        ctx.stage("reading back", 0);
-        let back = cadcraft_io::read_limited(&bytes, &name, limits_for(written, ctx.settings.max_memory_bytes)).map_err(|e| {
-            ToolError::new(
-                code::FAILED,
-                format!("the written {fmt} does not read back: {e}"),
-                "report this drawing; save as the other format meanwhile",
-            )
-        })?;
-        drop(bytes);
-        ctx.check()?;
-        ctx.stage("comparing", 0);
-        let after = Modelled::of(&back, ctx)?;
-        drop(back);
-        let problems = before.problems(&after);
-        Ok(Reply::json(json!({"document": doc.handle, "format": fmt, "bytes": written, "lossless": problems.is_empty(), "problems": problems,
-            "note": "compares what CADCraft models (entities per space and type, layers, blocks, layouts, texts, multiline texts with their formatting codes, width, attachment and rotation); data CADCraft keeps raw is written back as read"})))
-    }
 }
 
-/// What `roundtrip_check` compares of a drawing: entities per space and type, layer, block and
+/// (item 29.9, owner D2 A) What a save of `doc` in its own format would drop: written in memory as a save would write it (the file's
+/// format, the version a save gives it), read back and compared. None when nothing would be. A new drawing has no file to keep.
+fn save_check(doc: &Doc, ctx: &Ctx) -> Result<Option<Value>, ToolError> {
+    let fmt = match doc.format.as_str() {
+        "dwg" | "dxf" => doc.format.clone(),
+        _ => return Ok(None),
+    };
+    let d = doc.drawing()?;
+    let name = format!("roundtrip.{fmt}");
+    // What is compared is taken from each drawing in turn, and the copy read back is dropped
+    // before the comparison: at no point are the open drawing, the written file, the copy
+    // read back and their texts all held at once (C3: a 1.5-million-entity DXF went past
+    // 6.9 GB this way).
+    ctx.stage("checking what a save would drop", 0);
+    let before = Modelled::of(d, ctx)?;
+    // the version a save without one writes (a DWG at least 2004)
+    let version = Some(cadcraft_io::written_version(d, fmt == "dwg", None));
+    let bytes = cadcraft_io::write_with(d, &name, &cadcraft_io::SaveOptions { version, binary: false })
+        .map_err(|e| ToolError::new(code::FAILED, e.to_string(), "the drawing is open; a save in the other format may work"))?;
+    let written = bytes.len();
+    ctx.check()?;
+    let back = cadcraft_io::read_limited(&bytes, &name, limits_for(written, ctx.settings.max_memory_bytes))
+        .map_err(|e| ToolError::new(code::FAILED, format!("the written {fmt} does not read back: {e}"), "the drawing is open; save it in the other format"))?;
+    drop(bytes);
+    ctx.check()?;
+    let after = Modelled::of(&back, ctx)?;
+    drop(back);
+    let problems = before.problems(&after);
+    Ok((!problems.is_empty()).then(|| json!(problems)))
+}
+
+/// What a save check compares of a drawing: entities per space and type, layer, block and
 /// layout counts, every text (plain), and the multiline texts of each space and named block as
 /// written (contents with formatting codes, width, attachment, rotation; anonymous blocks are
 /// dimension and table pictures, rebuilt on save). Texts are sorted, so a comparison is a merge.
@@ -1075,7 +1158,7 @@ fn with_written(e: ToolError, written: &[Value]) -> ToolError {
     ToolError { reason, ..e }.with("files_written", json!(written))
 }
 
-/// Commands `edit` refuses: they open, close or save documents, which the server's own tools do
+/// Commands `execute` and `batch` refuse: they open, close or save documents, which the server's own tools do
 /// inside the roots.
 const REFUSED: &[&str] =
     &["open", "new", "qnew", "close", "closeall", "quit", "exit", "qsave", "save", "saveas", "document.switch", "recover", "partialopen"];
@@ -1127,226 +1210,88 @@ fn confine_paths(cmd: &str, params: &mut Value, ctx: &Ctx) -> Result<(), ToolErr
     Ok(())
 }
 
-/// One `edit` operation as (command id, params), or a command-line text.
+/// One command of `execute` or `batch` as (command id, params), or a command-line text.
 enum Step {
     Cmd(String, Value),
     Line(String),
-    Undo,
-    Many(Vec<(String, Value)>),
 }
 
-fn op_params(op: &Value) -> Value {
-    match op.get("params") {
-        Some(p) if p.is_object() => p.clone(),
-        _ => {
-            let mut o = op.as_object().cloned().unwrap_or_default();
-            for k in ["op", "command", "type", "action"] {
-                o.remove(k);
-            }
-            Value::Object(o)
+/// One command of `execute` or `batch`: `{command, params}` or `{text}` (a command line). (Item 29.9: the shorthands that named a
+/// command a second time are gone, S8; the two that did more are the commands `attedit {block}` and `blocks.delete`.)
+fn step_of(op: &Value) -> Result<Step, ToolError> {
+    let shape = || {
+        ToolError::new(
+            code::INVALID_ARGUMENT,
+            "each command is {command, params} or {text}",
+            "e.g. {\"command\": \"line\", \"params\": {\"points\": [[0, 0], [10, 0]]}} or {\"text\": \"circle 0,0 5\"}; list_commands names the commands",
+        )
+    };
+    let o = op.as_object().ok_or_else(shape)?;
+    // (item 26 blind review, rule 1: a command's own fields are checked as the tool's arguments are)
+    for k in ["command", "text"] {
+        if let Some(v) = o.get(k).filter(|v| !v.is_null() && !v.is_string()) {
+            return Err(ToolError::new(code::INVALID_ARGUMENT, format!("`{k}` takes a text, and {v} was sent"), "send it as text (list_commands names the commands)"));
         }
     }
-}
-
-fn step_of(op: &Value, d: &Drawing) -> Result<Step, ToolError> {
-    // (item 26 blind review, rule 1: an op's own fields are checked as the tool's arguments are — `references: "no"` was read as the default
-    // true and deleted every reference; `action: 7` ran as `set`)
-    for k in ["op", "command", "type", "action", "text", "name"] {
-        if let Some(v) = op.get(k).filter(|v| !v.is_null() && !v.is_string()) {
-            return Err(ToolError::new(code::INVALID_ARGUMENT, format!("an op's `{k}` takes a text, and {v} was sent"), "send it as text (list_commands names the commands)"));
-        }
-    }
-    for k in ["references"] {
-        if let Some(v) = op.get(k).or_else(|| op.get("params").and_then(|p| p.get(k))).filter(|v| !v.is_null() && !v.is_boolean()) {
-            return Err(ToolError::new(code::INVALID_ARGUMENT, format!("an op's `{k}` takes true or false, and {v} was sent"), "send true or false without quotes; nothing was done"));
-        }
-    }
-    let kind = op.get("op").and_then(Value::as_str).unwrap_or(if op.get("command").is_some() {
-        "command"
-    } else if op.get("text").is_some() && op.as_object().is_some_and(|o| o.len() == 1) {
-        "cmdline"
-    } else {
-        ""
-    });
-    let p = op_params(op);
-    let bad = |m: String, n: &str| ToolError::new(code::INVALID_ARGUMENT, m, n.to_string());
-    Ok(match kind.to_ascii_lowercase().as_str() {
-        "command" | "execute" | "run" => {
-            let c = op.get("command").and_then(Value::as_str).ok_or_else(|| {
-                bad("a command op needs `command`".into(), "e.g. {op: \"command\", command: \"line\", params: {points: [[0,0],[10,0]]}}")
-            })?;
-            Step::Cmd(c.to_string(), p)
-        }
-        "cmdline" | "line_input" | "type" => Step::Line(op.get("text").and_then(Value::as_str).unwrap_or("").to_string()),
-        "add" | "create" | "draw" => {
-            let t = op.get("type").and_then(Value::as_str).ok_or_else(|| {
-                bad(
-                    "an add op needs `type` (a draw command: line, pline, circle, arc, text, mtext, insert, hatch, dimlinear…)".into(),
-                    "e.g. {op: \"add\", type: \"circle\", center: [0,0], radius: 5}",
-                )
-            })?;
-            let t = match t.to_ascii_lowercase().as_str() {
-                "polyline" | "lwpolyline" => "pline".to_string(),
-                "block_reference" | "blockref" | "insert" => "insert".to_string(),
-                // (item 26, C50: "dimension" is not one kind; it always made a linear one without a word)
-                "dimension" | "dim" => {
-                    return Err(ToolError::new(
-                        code::INVALID_ARGUMENT,
-                        "`type: dimension` names no one kind of dimension",
-                        "say which: dimlinear, dimaligned, dimangular, dimradius, dimdiameter, dimordinate (list_commands names them all)",
-                    ));
+    let (allowed, step): (&[&str], Step) = match (o.get("command").and_then(Value::as_str), o.get("text").and_then(Value::as_str)) {
+        (Some(c), None) => {
+            let p = match o.get("params") {
+                None | Some(Value::Null) => json!({}),
+                Some(p) if p.is_object() => p.clone(),
+                Some(p) => {
+                    return Err(ToolError::new(code::INVALID_ARGUMENT, format!("`params` takes an object, and {p} was sent"), "send the command's parameters as {name: value}"));
                 }
-                "linear_dimension" => "dimlinear".to_string(),
-                other => other.to_string(),
             };
-            Step::Cmd(t, p)
+            (&["command", "params"], Step::Cmd(c.to_string(), p))
         }
-        "delete" | "erase" | "remove" => Step::Cmd("erase".into(), p),
-        "set_text" | "edit_text" => Step::Cmd("textedit".into(), p),
-        "set_properties" | "properties" | "change" => Step::Cmd("properties.set".into(), p),
-        "set_attributes" | "attributes" | "attedit" => {
-            if p.get("handle").is_some() {
-                Step::Cmd("attedit".into(), p)
-            } else {
-                let block = p.get("block").and_then(Value::as_str).ok_or_else(|| {
-                    bad(
-                        "set_attributes needs `handle` (a block reference) or `block` (every reference of that block)".into(),
-                        "read_drawing section title_block names the handles",
-                    )
-                })?;
-                let values = p.get("values").cloned().unwrap_or(json!({}));
-                let mut v = Vec::new();
-                for (_, space) in read::spaces(d) {
-                    if let Some(store) = d.space(&space) {
-                        for e in store.iter() {
-                            if let EntityKind::Insert(i) = &e.kind
-                                && i.block.eq_ignore_ascii_case(block)
-                            {
-                                v.push(("attedit".to_string(), json!({"handle": e.handle.hex(), "values": values})));
-                            }
-                        }
-                    }
-                }
-                if v.is_empty() {
-                    return Err(ToolError::new(
-                        code::NOT_FOUND,
-                        format!("no reference of block `{block}`"),
-                        "read_drawing section blocks lists the blocks and their references",
-                    ));
-                }
-                Step::Many(v)
-            }
-        }
-        "layer" => {
-            let action = op.get("action").and_then(Value::as_str).unwrap_or("set").to_ascii_lowercase();
-            match action.as_str() {
-                "new" | "create" | "add" => Step::Cmd("layer.new".into(), p),
-                "set" | "change" | "edit" => Step::Cmd("layer.set".into(), p),
-                "delete" | "remove" => Step::Cmd("layer.delete".into(), p),
-                "current" => Step::Cmd("layer.current".into(), p),
-                "rename" => {
-                    let mut q = p.clone();
-                    q["table"] = json!("layer");
-                    Step::Cmd("rename".into(), q)
-                }
-                other => return Err(bad(format!("unknown layer action `{other}`"), "use new, set, delete, current or rename")),
-            }
-        }
-        "block" => {
-            let action = op.get("action").and_then(Value::as_str).unwrap_or("define").to_ascii_lowercase();
-            match action.as_str() {
-                "define" | "create" | "new" => Step::Cmd("block".into(), p),
-                "insert" | "place" => Step::Cmd("insert".into(), p),
-                "rename" => {
-                    let mut q = p.clone();
-                    q["table"] = json!("block");
-                    Step::Cmd("rename".into(), q)
-                }
-                "delete" | "remove" | "purge" => {
-                    let name = p
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| bad("block delete needs `name`".into(), "e.g. {op: \"block\", action: \"delete\", name: \"DOOR\"}"))?;
-                    let mut v = Vec::new();
-                    if p.get("references").and_then(Value::as_bool).unwrap_or(true) {
-                        for (_, space) in read::spaces(d) {
-                            let hs: Vec<String> = d
-                                .space(&space)
-                                .into_iter()
-                                .flat_map(|st| st.iter())
-                                .filter(|e| matches!(&e.kind, EntityKind::Insert(i) if i.block.eq_ignore_ascii_case(name)))
-                                .map(|e| e.handle.hex())
-                                .collect();
-                            if !hs.is_empty() {
-                                let layout = match &space {
-                                    Space::Model => "Model".to_string(),
-                                    Space::Paper(n) => n.clone(),
-                                };
-                                v.push(("layout.set".to_string(), json!({"name": layout})));
-                                v.push(("erase".to_string(), json!({"handles": hs})));
-                            }
-                        }
-                    }
-                    v.push(("purge".to_string(), json!({"type": "blocks", "names": name})));
-                    Step::Many(v)
-                }
-                other => return Err(bad(format!("unknown block action `{other}`"), "use define, insert, delete or rename")),
-            }
-        }
-        "space" | "layout" => Step::Cmd("layout.set".into(), json!({"name": p.get("name").cloned().unwrap_or(json!("Model"))})),
-        "undo" => Step::Undo,
-        "" => {
-            return Err(bad(
-                "each op needs `op`".into(),
-                "e.g. {op: \"command\", command: \"line\", params: {...}} or {op: \"add\", type: \"text\", at: [0,0], text: \"A\"}",
-            ));
-        }
-        other => {
-            // A command id given as the op ("line", "circle", "layer.new").
-            if cadcraft_engine::find_command(other).is_some() {
-                Step::Cmd(other.to_string(), p)
-            } else {
-                return Err(bad(
-                    format!("unknown op `{other}`"),
-                    "use command, cmdline, add, delete, set_text, set_attributes, set_properties, layer, block, space or undo",
-                ));
-            }
-        }
-    })
+        (None, Some(t)) => (&["text"], Step::Line(t.to_string())),
+        _ => return Err(shape()),
+    };
+    if let Some(k) = o.keys().find(|k| !allowed.contains(&k.as_str())) {
+        return Err(ToolError::new(
+            code::INVALID_ARGUMENT,
+            format!("`{k}` is not part of a command (only {})", allowed.join(" and ")),
+            "put the command's arguments in `params`",
+        ));
+    }
+    Ok(step)
 }
 
 impl Engine {
-    fn edit(&mut self, a: &Value, ctx: &Ctx) -> Result<Reply, ToolError> {
-        // One command (`{command, params}`) or command line (`{text}`) may come without `ops`.
-        let single = match (a.get("command").and_then(Value::as_str), a.get("text").and_then(Value::as_str)) {
-            (Some(c), _) => Some(json!([{"op": "command", "command": c, "params": a.get("params").cloned().unwrap_or(json!({}))}])),
-            (None, Some(t)) => Some(json!([{"op": "cmdline", "text": t}])),
-            _ => None,
-        };
-        let ops = a.get("ops").filter(|o| o.is_array()).cloned().or(single).and_then(|o| o.as_array().cloned()).ok_or_else(|| {
+    /// `execute`: one command, or one command line.
+    fn execute(&mut self, a: &Value, ctx: &Ctx) -> Result<Reply, ToolError> {
+        let mut op = serde_json::Map::new();
+        for k in ["command", "params", "text"] {
+            if let Some(v) = a.get(k).filter(|v| !v.is_null()) {
+                op.insert(k.into(), v.clone());
+            }
+        }
+        self.run_commands(a, &[Value::Object(op)], false, true, ctx)
+    }
+
+    /// `batch`: many commands, all or nothing unless keepGoing.
+    fn batch(&mut self, a: &Value, ctx: &Ctx) -> Result<Reply, ToolError> {
+        let commands = a.get("commands").and_then(Value::as_array).filter(|c| !c.is_empty()).cloned().ok_or_else(|| {
             ToolError::new(
                 code::INVALID_ARGUMENT,
-                "`ops` must be a list of operations",
-                "e.g. ops: [{op: \"add\", type: \"line\", points: [[0,0],[10,0]]}]",
+                "batch needs `commands`: a list of commands",
+                "e.g. {\"commands\": [{\"command\": \"layer.new\", \"params\": {\"name\": \"WALLS\"}}, {\"command\": \"line\", \"params\": {\"points\": [[0, 0], [10, 0]]}}]}",
             )
         })?;
-        let atomic = flag(a, "atomic").unwrap_or(true);
+        self.run_commands(a, &commands, flag(a, "keepGoing").unwrap_or(false), false, ctx)
+    }
+
+    fn run_commands(&mut self, a: &Value, all: &[Value], keep_going: bool, one: bool, ctx: &Ctx) -> Result<Reply, ToolError> {
         let i = self.docs.index(a)?;
         self.docs.list[i].session.state().map_err(engine_error)?;
-        let total = ops.len() + usize::from(a.get("space").is_some());
-        ctx.stage("editing", u64::try_from(total).unwrap_or(0));
-        let mut all: Vec<Value> = Vec::new();
-        if let Some(sp) = a.get("space").filter(|v| !v.is_null()) {
-            all.push(json!({"op": "space", "name": sp}));
-        }
-        all.extend(ops);
+        ctx.stage("editing", u64::try_from(all.len()).unwrap_or(0));
         let before = self.call.insert(Before::of(&self.docs.list[i]));
-        let r = edit_ops(&mut self.docs.list[i], before, &all, atomic, ctx);
+        let r = edit_ops(&mut self.docs.list[i], before, all, !keep_going, one, ctx);
         self.call = None;
         r
     }
 
-    /// After a call panicked: the `edit` it interrupted is undone whole, so the drawing (and what
+    /// After a call panicked: the `execute` or `batch` it interrupted is undone whole, so the drawing (and what
     /// is published and auto-saved after the panic) is as it was before the call. Returns whether
     /// there was one.
     pub fn undo_interrupted_call(&mut self) -> bool {
@@ -1357,36 +1302,37 @@ impl Engine {
     }
 }
 
-/// `edit`'s operations on `doc`; `before` is the document as it was before the call.
-fn edit_ops(doc: &mut Doc, before: &Before, all: &[Value], atomic: bool, ctx: &Ctx) -> Result<Reply, ToolError> {
+/// The commands of `execute` (`one`) or `batch` on `doc`; `before` is the document as it was before the call.
+fn edit_ops(doc: &mut Doc, before: &Before, all: &[Value], atomic: bool, one: bool, ctx: &Ctx) -> Result<Reply, ToolError> {
     let mut results = Vec::new();
     let mut failed_at = None;
     // A command that writes a picture (plot, export, publish, pdfbook, preview) draws it complete or
     // writes nothing, as the picture tools do.
     doc.session.complete_pictures = Some(cadcraft_engine::PictureRule { limit: preview::block_limit(), cancel: Some(ctx.cancel.clone()) });
+    let label = |op: &Value| op.get("command").or(op.get("text")).cloned().unwrap_or(Value::Null);
     for (k, op) in all.iter().enumerate() {
         if ctx.cancelled() {
             rollback(doc, before);
             return Err(ToolError::new(
                 code::CANCELLED,
-                format!("stopped as asked before operation {k}"),
+                if one { "stopped as asked".to_string() } else { format!("stopped as asked before command {k}") },
                 "the drawing is as it was before the call",
             )
             .with("rolled_back", json!(true)));
         }
-        // With atomic: false each operation is all or nothing on its own: one that fails part
-        // way (a shorthand that runs several commands, a script of several lines) is undone
-        // whole. An operation typed into a command an earlier one left waiting is that
-        // command's input: the command keeps its own undo (it ends restored on an error).
+        // With keepGoing each command is all or nothing on its own: one that fails part way (a
+        // script of several lines) is undone whole. A command line typed into a command an earlier
+        // one left waiting is that command's input: the command keeps its own undo (it ends
+        // restored on an error).
         let op_before = (!atomic && doc.session.running.is_none()).then(|| Before::of(doc));
         let outcome = (|| -> Result<Value, ToolError> {
-            let step = step_of(op, doc.session.doc().map_err(engine_error)?)?;
+            let step = step_of(op)?;
             let run = |s: &mut Session, id: &str, mut p: Value| -> Result<Value, ToolError> {
                 if REFUSED.contains(&id.to_ascii_lowercase().as_str()) {
                     return Err(ToolError::new(
                         code::UNSUPPORTED,
-                        format!("`{id}` is not run inside edit"),
-                        "use open_drawing, new_drawing, save_drawing or close_drawing",
+                        format!("`{id}` is not run as a command here"),
+                        "use the tools open, new, save and close",
                     ));
                 }
                 if cadcraft_engine::find_command(id).is_none() {
@@ -1407,13 +1353,6 @@ fn edit_ops(doc: &mut Doc, before: &Before, all: &[Value], atomic: bool, ctx: &C
             };
             match step {
                 Step::Cmd(id, p) => run(&mut doc.session, &id, p),
-                Step::Many(list) => {
-                    let mut out = Vec::new();
-                    for (id, p) in list {
-                        out.push(run(&mut doc.session, &id, p)?);
-                    }
-                    Ok(json!(out))
-                }
                 Step::Line(text) => {
                     let s = &mut doc.session;
                     let n = s.log.len();
@@ -1422,17 +1361,13 @@ fn edit_ops(doc: &mut Doc, before: &Before, all: &[Value], atomic: bool, ctx: &C
                     r.map_err(engine_error)?;
                     Ok(json!({"output": output, "prompt": s.prompt_text(), "running": s.running.as_ref().map(|r| r.id.clone())}))
                 }
-                Step::Undo => doc.session.undo().map(|l| json!({"undone": l})).map_err(engine_error),
             }
         })();
         ctx.step(1);
         match outcome {
-            Ok(v) => {
-                results.push(json!({"index": k, "op": op.get("op").or(op.get("command")).cloned().unwrap_or(Value::Null), "ok": true, "result": v}))
-            }
+            Ok(v) => results.push(json!({"index": k, "op": label(op), "ok": true, "result": v})),
             Err(e) => {
-                let mut r =
-                    json!({"index": k, "op": op.get("op").or(op.get("command")).cloned().unwrap_or(Value::Null), "ok": false, "error": e.to_value()});
+                let mut r = json!({"index": k, "op": label(op), "ok": false, "error": e.to_value()});
                 if atomic {
                     results.push(r);
                     failed_at = Some((k, e));
@@ -1441,51 +1376,54 @@ fn edit_ops(doc: &mut Doc, before: &Before, all: &[Value], atomic: bool, ctx: &C
                 if let Some(b) = &op_before {
                     rollback(doc, b);
                     r["rolled_back"] = json!(true);
-                    r["error"]["next_step"] = json!(format!("{} — nothing of this operation was applied; send it again (fixed)", e.next_step));
+                    r["error"]["next_step"] = json!(format!("{} — nothing of this command was applied; send it again (fixed)", e.next_step));
                 }
                 results.push(r);
             }
         }
     }
-    // A command left waiting for input (a cmdline op that did not finish it) is ended.
+    // A command left waiting for input (a command line that did not finish it) is ended.
     if doc.session.running.is_some() {
         doc.session.cancel();
     }
     if let Some((k, e)) = failed_at {
         rollback(doc, before);
+        if one {
+            // one command: its own error, nothing of it kept
+            return Err(ToolError { next_step: format!("{} — nothing of it was applied", e.next_step), ..e }.with("rolled_back", json!(true)));
+        }
         return Err(ToolError::new(
             e.code.as_str(),
-            format!("operation {k} failed: {}", e.reason),
-            format!(
-                "{} — nothing of this call was applied (atomic); send it again with that operation fixed, or atomic: false to keep the others",
-                e.next_step
-            ),
+            format!("command {k} failed: {}", e.reason),
+            format!("{} — nothing of this call was applied; send it again with that command fixed, or with keepGoing: true to keep the others", e.next_step),
         )
         .with("failed_at", json!(k))
         .with("rolled_back", json!(true))
         .with("results", json!(results)));
     }
-    let ok = results.iter().filter(|r| r["ok"] == true).count();
     let mut v = doc.info(ctx.roots());
+    v["entities"] = json!(doc.drawing()?.entity_count());
+    if one {
+        v["result"] = results.pop().map(|mut r| r["result"].take()).unwrap_or(Value::Null);
+        return Ok(Reply::json(v));
+    }
+    let ok = results.iter().filter(|r| r["ok"] == true).count();
     v["applied"] = json!(ok);
     v["failed"] = json!(results.len() - ok);
-    // (item 26 blind review: the ops that failed are listed on their own, with their index and reason — in a long call they were past the
-    // 25 results shown and only in the file)
+    // (item 26 blind review: the commands that failed are listed on their own, with their index and reason — in a long call they were past
+    // the 25 results shown and only in the file)
     let failed: Vec<Value> = results.iter().enumerate().filter(|(_, r)| r["ok"] != true).map(|(k, r)| json!({"index": k, "op": r["op"], "error": r.get("error").cloned().unwrap_or(Value::Null)})).collect();
     v["results"] = json!(results);
-    v["entities"] = json!(doc.drawing()?.entity_count());
-    v["next_step"] = if failed.is_empty() {
-        json!("save_drawing to keep the changes; render_preview to look at them")
+    if failed.is_empty() {
+        v["next_step"] = json!("save to keep the changes; render to look at them");
     } else {
-        json!(format!("{} op(s) failed (failed_ops names them and why) and the others were kept: fix and send those again, then save_drawing", failed.len()))
-    };
-    if !failed.is_empty() {
-        v["failed_ops"] = json!(failed);
+        v["next_step"] = json!(format!("{} command(s) failed (failed_commands names them and why) and the others were kept: fix and send those again, then save", failed.len()));
+        v["failed_commands"] = json!(failed);
     }
     Ok(Reply::json(v))
 }
 
-/// A document's session as it was at one point of an `edit` call: its drawings, each with its
+/// A document's session as it was at one point of an `execute` or `batch` call: its drawings, each with its
 /// undo and redo history, selection, space, views and Block Editor, and which one is active.
 struct Before {
     uid: u64,
@@ -1524,7 +1462,7 @@ mod tests {
     fn engine() -> (Engine, Ctx) {
         let mut e = Engine::default();
         let c = ctx(None, true);
-        e.call("new_drawing", &json!({}), &c).unwrap();
+        e.call("new", &json!({}), &c).unwrap();
         (e, c)
     }
 
@@ -1536,8 +1474,8 @@ mod tests {
         state(e).undo.iter().map(|u| u.label.clone()).collect()
     }
 
-    fn edit(e: &mut Engine, c: &Ctx, args: Value) -> Result<Value, ToolError> {
-        e.call("edit", &args, c).map(|r| r.value)
+    fn batch(e: &mut Engine, c: &Ctx, args: Value) -> Result<Value, ToolError> {
+        e.call("batch", &args, c).map(|r| r.value)
     }
 
     fn made(r: &Value, k: usize) -> String {
@@ -1560,14 +1498,14 @@ mod tests {
     #[test]
     fn a_failed_atomic_call_keeps_the_history_as_it_was() {
         let (mut e, c) = engine();
-        let circle = json!({"op": "add", "type": "circle", "center": [0, 0], "radius": 1});
-        edit(&mut e, &c, json!({"ops": [circle, circle]})).unwrap();
-        edit(&mut e, &c, json!({"ops": [{"op": "undo"}]})).unwrap();
+        let circle = json!({"command": "circle", "params": {"center": [0, 0], "radius": 1}});
+        batch(&mut e, &c, json!({"commands": [circle, circle]})).unwrap();
+        batch(&mut e, &c, json!({"commands": [{"command": "undo"}]})).unwrap();
         let (doc, undo, redo) = (state(&e).doc.clone(), labels(&e), state(&e).redo.len());
-        let err = edit(
+        let err = batch(
             &mut e,
             &c,
-            json!({"ops": [{"op": "undo"}, {"op": "add", "type": "line", "points": [[0, 0], [5, 5]]}, {"op": "command", "command": "no-such-command"}]}),
+            json!({"commands": [{"command": "undo"}, {"command": "line", "params": {"points": [[0, 0], [5, 5]]}}, {"command": "no-such-command"}]}),
         )
         .unwrap_err();
         assert!(err.next_step.contains("nothing of this call was applied"), "{}", err.next_step);
@@ -1577,58 +1515,58 @@ mod tests {
         assert!(e.call.is_none());
     }
 
-    /// With atomic: false an operation that makes several changes and fails part way (a script of
-    /// several lines) keeps none of them; the operations that worked are kept.
+    /// With keepGoing a command that makes several changes and fails part way (a script of several
+    /// lines) keeps none of them; the commands that worked are kept.
     #[test]
     fn an_operation_that_fails_part_way_keeps_none_of_it() {
         let (mut e, c) = engine();
         let (count, undo) = (state(&e).doc.entity_count(), labels(&e));
         let script = "circle {\"center\": [0, 0], \"radius\": 1}\nno-such-command";
-        let r = edit(
+        let r = batch(
             &mut e,
             &c,
-            json!({"atomic": false, "ops": [{"op": "cmdline", "text": script}, {"op": "add", "type": "line", "points": [[0, 0], [5, 5]]}]}),
+            json!({"keepGoing": true, "commands": [{"text": script}, {"command": "line", "params": {"points": [[0, 0], [5, 5]]}}]}),
         )
         .unwrap();
         assert_eq!((r["applied"].as_u64(), r["failed"].as_u64()), (Some(1), Some(1)), "{r}");
         assert_eq!(r["results"][0]["rolled_back"], true, "{r}");
-        assert!(r["results"][0]["error"]["next_step"].as_str().unwrap().contains("nothing of this operation was applied"), "{r}");
+        assert!(r["results"][0]["error"]["next_step"].as_str().unwrap().contains("nothing of this command was applied"), "{r}");
         assert_eq!(state(&e).doc.entity_count(), count + 1, "the script's circle is gone, the line stays");
         assert_eq!(labels(&e), [undo, vec!["Line".to_string()]].concat());
         assert!(e.docs.list[0].session.running.is_none());
     }
 
-    /// A shorthand that runs one command per block reference (set_attributes by block) and fails
-    /// on the second reference keeps the first one's change neither.
+    /// attedit by block name, which sets every reference of the block, and fails on the second
+    /// reference keeps the first one's change neither (one command: all of it or none).
     #[test]
-    fn a_shorthand_that_fails_on_its_second_command_keeps_none_of_it() {
+    fn attedit_by_block_that_fails_on_its_second_reference_keeps_none_of_it() {
         let (mut e, c) = engine();
-        let r = edit(
+        let r = batch(
             &mut e,
             &c,
-            json!({"ops": [
-                {"op": "add", "type": "line", "points": [[0, 0], [10, 0]]},
-                {"op": "add", "type": "attdef", "tag": "NO", "prompt": "Number", "default": "1", "at": [0, 5], "height": 1}
+            json!({"commands": [
+                {"command": "line", "params": {"points": [[0, 0], [10, 0]]}},
+                {"command": "attdef", "params": {"tag": "NO", "prompt": "Number", "default": "1", "at": [0, 5], "height": 1}}
             ]}),
         )
         .unwrap();
         let (l, t) = (made(&r, 0), made(&r, 1));
-        let r = edit(
+        let r = batch(
             &mut e,
             &c,
-            json!({"ops": [
-                {"op": "block", "action": "define", "name": "B", "base": [0, 0], "handles": [l, t], "keep": "delete"},
-                {"op": "block", "action": "insert", "name": "B", "at": [100, 0]},
-                {"op": "block", "action": "insert", "name": "B", "at": [0, 50]}
+            json!({"commands": [
+                {"command": "block", "params": {"name": "B", "base": [0, 0], "handles": [l, t], "keep": "delete"}},
+                {"command": "insert", "params": {"name": "B", "at": [100, 0]}},
+                {"command": "insert", "params": {"name": "B", "at": [0, 50]}}
             ]}),
         )
         .unwrap();
         let a = made(&r, 1);
         // While reference A is edited in place, only its working set may change: the attribute
         // edit of the other reference is refused after A's has been made.
-        edit(&mut e, &c, json!({"ops": [{"op": "command", "command": "refedit", "params": {"handle": a}}]})).unwrap();
+        batch(&mut e, &c, json!({"commands": [{"command": "refedit", "params": {"handle": a}}]})).unwrap();
         let (doc, undo) = (state(&e).doc.clone(), labels(&e));
-        let r = edit(&mut e, &c, json!({"atomic": false, "ops": [{"op": "set_attributes", "block": "B", "values": {"NO": "2"}}]})).unwrap();
+        let r = batch(&mut e, &c, json!({"keepGoing": true, "commands": [{"command": "attedit", "params": {"block": "B", "values": {"NO": "2"}}}]})).unwrap();
         assert_eq!(r["failed"], 1, "{r}");
         assert_eq!(r["results"][0]["rolled_back"], true, "{r}");
         assert!(Arc::ptr_eq(&state(&e).doc, &doc), "reference A keeps its old value");
@@ -1640,7 +1578,7 @@ mod tests {
     #[test]
     fn an_interrupted_edit_is_undone_whole() {
         let (mut e, c) = engine();
-        edit(&mut e, &c, json!({"ops": [{"op": "add", "type": "circle", "center": [0, 0], "radius": 1}]})).unwrap();
+        batch(&mut e, &c, json!({"commands": [{"command": "circle", "params": {"center": [0, 0], "radius": 1}}]})).unwrap();
         assert!(e.call.is_none(), "a finished call leaves nothing to undo");
         let (doc, undo) = (state(&e).doc.clone(), labels(&e));
         e.call = Some(Before::of(&e.docs.list[0]));
@@ -1662,13 +1600,13 @@ mod tests {
         let dir = scratch("export-written");
         let c = ctx(Some(dir.clone()), false);
         let mut e = Engine::default();
-        e.call("new_drawing", &json!({}), &c).unwrap();
-        edit(&mut e, &c, json!({"ops": [{"op": "add", "type": "line", "points": [[0, 0], [10, 10]]}]})).unwrap();
+        e.call("new", &json!({}), &c).unwrap();
+        batch(&mut e, &c, json!({"commands": [{"command": "line", "params": {"points": [[0, 0], [10, 10]]}}]})).unwrap();
         let spaces = read::spaces(e.docs.list[0].drawing().unwrap());
         assert!(spaces.len() > 1, "a new drawing has layouts");
         // The second space's file can't be written: a folder stands in its place.
         std::fs::create_dir_all(dir.join(format!("plan-{}.svg", spaces[1].0)).join("x")).unwrap();
-        let err = e.call("export", &json!({"path": "plan.svg", "space": "all"}), &c).map(|_| ()).unwrap_err();
+        let err = e.call("save", &json!({"path": "plan.svg", "space": "all"}), &c).map(|_| ()).unwrap_err();
         let written = err.extra["files_written"].as_array().unwrap_or_else(|| panic!("{}", err.to_value()));
         assert_eq!(written.len(), 1);
         assert!(written[0]["path"].as_str().unwrap().ends_with("plan-Model.svg"), "{written:?}");
@@ -1683,10 +1621,10 @@ mod tests {
         let dir = scratch("render-written");
         let c = ctx(Some(dir.clone()), false);
         let mut e = Engine::default();
-        e.call("new_drawing", &json!({}), &c).unwrap();
-        edit(&mut e, &c, json!({"ops": [{"op": "add", "type": "line", "points": [[0, 0], [10, 10]]}]})).unwrap();
+        e.call("new", &json!({}), &c).unwrap();
+        batch(&mut e, &c, json!({"commands": [{"command": "line", "params": {"points": [[0, 0], [10, 10]]}}]})).unwrap();
         std::fs::create_dir_all(dir.join("prev-c1r0.svg").join("x")).unwrap();
-        let err = e.call("render_preview", &json!({"output": "prev.svg", "tiles": {"cols": 2, "rows": 1}}), &c).map(|_| ()).unwrap_err();
+        let err = e.call("render", &json!({"output": "prev.svg", "tiles": {"cols": 2, "rows": 1}}), &c).map(|_| ()).unwrap_err();
         let written = err.extra["files_written"].as_array().unwrap_or_else(|| panic!("{}", err.to_value()));
         assert_eq!(written.len(), 1);
         assert!(written[0]["path"].as_str().unwrap().ends_with("prev-c0r0.svg"), "{written:?}");
@@ -1697,25 +1635,25 @@ mod tests {
     /// into one string): lines, a circle, text, a point, an infinite line, a wipeout, on 3 layers.
     fn svg_sample() -> (Engine, Ctx) {
         let (mut e, c) = engine();
-        edit(
+        batch(
             &mut e,
             &c,
-            json!({"ops": [
-                {"op": "command", "command": "layer.new", "params": {"name": "WALLS", "color": 1}},
-                {"op": "command", "command": "layer.new", "params": {"name": "TEXT", "color": 3}},
-                {"op": "add", "type": "line", "points": [[0, 0], [100, 50]]},
-                {"op": "layer", "action": "current", "name": "WALLS"},
-                {"op": "add", "type": "circle", "center": [30, 30], "radius": 12.5},
-                {"op": "add", "type": "line", "points": [[5, 90], [60, 10]]},
-                {"op": "layer", "action": "current", "name": "TEXT"},
-                {"op": "add", "type": "text", "at": [10, 70], "text": "Hello & <World>", "height": 6},
-                {"op": "add", "type": "mtext", "at": [50, 80], "text": "Multi line\\Ptext", "height": 4},
-                {"op": "layer", "action": "current", "name": "0"},
-                {"op": "add", "type": "point", "at": [70, 20]},
-                {"op": "add", "type": "xline", "base": [20, 20], "angle": 45},
-                {"op": "add", "type": "pline", "points": [[0, 0], [20, 0], [20, 20], [0, 20]], "closed": true},
-                {"op": "add", "type": "wipeout", "points": [[25, 25], [45, 25], [45, 45], [25, 45]]},
-                {"op": "add", "type": "line", "points": [[0, 100], [100, 0]]}
+            json!({"commands": [
+                {"command": "layer.new", "params": {"name": "WALLS", "color": 1}},
+                {"command": "layer.new", "params": {"name": "TEXT", "color": 3}},
+                {"command": "line", "params": {"points": [[0, 0], [100, 50]]}},
+                {"command": "layer.current", "params": {"name": "WALLS"}},
+                {"command": "circle", "params": {"center": [30, 30], "radius": 12.5}},
+                {"command": "line", "params": {"points": [[5, 90], [60, 10]]}},
+                {"command": "layer.current", "params": {"name": "TEXT"}},
+                {"command": "text", "params": {"at": [10, 70], "text": "Hello & <World>", "height": 6}},
+                {"command": "mtext", "params": {"at": [50, 80], "text": "Multi line\\Ptext", "height": 4}},
+                {"command": "layer.current", "params": {"name": "0"}},
+                {"command": "point", "params": {"at": [70, 20]}},
+                {"command": "xline", "params": {"base": [20, 20], "angle": 45}},
+                {"command": "pline", "params": {"points": [[0, 0], [20, 0], [20, 20], [0, 20]], "closed": true}},
+                {"command": "wipeout", "params": {"points": [[25, 25], [45, 25], [45, 45], [25, 45]]}},
+                {"command": "line", "params": {"points": [[0, 100], [100, 0]]}}
             ]}),
         )
         .unwrap();
@@ -1748,11 +1686,11 @@ mod tests {
         let dir = scratch("export-svg-stream");
         let c = ctx(Some(dir.clone()), true);
         let (mut e, _) = svg_sample();
-        let r = e.call("export", &json!({"path": "plan.svg"}), &c).unwrap().value;
+        let r = e.call("save", &json!({"path": "plan.svg"}), &c).unwrap().value;
         let expected = include_str!("testdata/export_sample.svg");
         assert_eq!(std::fs::read_to_string(dir.join("plan.svg")).unwrap(), expected);
         assert_eq!(r["saved"][0]["bytes"], json!(expected.len()));
-        e.call("export", &json!({"path": "plan.svg"}), &c).unwrap();
+        e.call("save", &json!({"path": "plan.svg"}), &c).unwrap();
         assert!(dir.join("OLD_plan.svg").is_file());
         let left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert!(left.iter().all(|n| !n.ends_with(".cctmp")), "{left:?}");
@@ -1764,24 +1702,24 @@ mod tests {
     /// block of a line and a circle.
     fn many_entities() -> (Engine, Ctx) {
         let (mut e, c) = engine();
-        let r = edit(
+        let r = batch(
             &mut e,
             &c,
-            json!({"ops": [
-                {"op": "add", "type": "line", "points": [[0, 0], [8, 0]]},
-                {"op": "add", "type": "circle", "center": [4, 4], "radius": 2}
+            json!({"commands": [
+                {"command": "line", "params": {"points": [[0, 0], [8, 0]]}},
+                {"command": "circle", "params": {"center": [4, 4], "radius": 2}}
             ]}),
         )
         .unwrap();
         let (l, ci) = (made(&r, 0), made(&r, 1));
-        let mut ops = vec![json!({"op": "block", "action": "define", "name": "B", "base": [0, 0], "handles": [l, ci], "keep": "delete"})];
+        let mut ops = vec![json!({"command": "block", "params": {"name": "B", "base": [0, 0], "handles": [l, ci], "keep": "delete"}})];
         for k in 0..700 {
             let x = f64::from(k) * 20.0;
-            ops.push(json!({"op": "add", "type": "line", "points": [[x, 20], [x + 5.0, 30]]}));
-            ops.push(json!({"op": "block", "action": "insert", "name": "B", "at": [x, 40]}));
-            ops.push(json!({"op": "add", "type": "circle", "center": [x, 60], "radius": 3}));
+            ops.push(json!({"command": "line", "params": {"points": [[x, 20], [x + 5.0, 30]]}}));
+            ops.push(json!({"command": "insert", "params": {"name": "B", "at": [x, 40]}}));
+            ops.push(json!({"command": "circle", "params": {"center": [x, 60], "radius": 3}}));
         }
-        edit(&mut e, &c, json!({"ops": ops})).unwrap();
+        batch(&mut e, &c, json!({"commands": ops})).unwrap();
         (e, c)
     }
 
@@ -1970,7 +1908,7 @@ mod tests {
         let dir = scratch("forest");
         let c = ctx(Some(dir.clone()), true);
         let mut e = Engine::default();
-        e.call("new_drawing", &json!({}), &c).unwrap();
+        e.call("new", &json!({}), &c).unwrap();
         let d = e.docs.list[0].session.doc_mut().unwrap();
         let t = tree_drawing(&["Refs", "Small"]);
         d.layers.extend(t.layers.iter().filter(|l| l.name == "Refs" || l.name == "Small").cloned());
@@ -1991,7 +1929,7 @@ mod tests {
     }
 
     /// Past the limit NO picture is made and NO file is written, however it is asked for
-    /// (render_preview svg / png, with output, export svg / png / pdf); a file already at the path is
+    /// (render svg / png, with output, save as svg / png / pdf); a file already at the path is
     /// not touched, renamed or removed; the refusal says what the picture needs, the limit and every
     /// way to a complete one with its figure; and each way works: layers off, the block as boxes (one
     /// outline per reference, an array one outline, the answer names the block and its references,
@@ -2001,9 +1939,9 @@ mod tests {
         let (mut e, c, dir) = forest();
         let _limit = preview::lower_limit(300);
         let refusal_of = |r: Result<Reply, ToolError>| r.map(|_| ()).expect_err("a picture was made");
-        // render_preview, svg and png, inline and with output.
+        // render, svg and png, inline and with output.
         for args in [json!({}), json!({"format": "png"}), json!({"output": "p"}), json!({"format": "png", "output": "p"})] {
-            let err = refusal_of(e.call("render_preview", &args, &c));
+            let err = refusal_of(e.call("render", &args, &c));
             assert_eq!(err.code, code::TOO_LARGE, "{args}");
             assert_eq!(err.extra["blocks_expanded_total"], json!(4_515));
             assert_eq!(err.extra["blocks_expanded_limit"], json!(300));
@@ -2016,14 +1954,14 @@ mod tests {
         }
         let before = std::fs::read_dir(&dir).unwrap().count();
         for f in ["plan.svg", "plan.png", "plan.pdf"] {
-            let err = refusal_of(e.call("export", &json!({"path": f}), &c));
+            let err = refusal_of(e.call("save", &json!({"path": f}), &c));
             assert_eq!(err.code, code::TOO_LARGE, "{f}");
             assert_eq!(std::fs::read_to_string(dir.join(f)).unwrap(), "earlier", "{f}");
         }
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), before, "nothing was added: no file, no OLD_ copy, no temporary file");
         let _ = std::fs::remove_file(dir.join("plan.pdf"));
         // The refusal: figures, tables and ways.
-        let err = refusal_of(e.call("render_preview", &json!({}), &c));
+        let err = refusal_of(e.call("render", &json!({}), &c));
         let x = &err.extra;
         assert!(
             err.reason.contains("needs 4515 block pieces") && err.reason.contains("at most 300") && err.reason.contains("no file was written"),
@@ -2046,7 +1984,7 @@ mod tests {
         assert!(ways.contains("blocks_as_boxes") && ways.contains("Tree leaves 4, which fits one picture"), "{ways}");
         assert!(ways.contains("Refs leaves 15, which fits one picture") && ways.contains("windows and tiles cannot complete this"), "{ways}");
         assert!(err.text().contains("blocks_as_boxes") && err.text().starts_with("[too_large]"), "{}", err.text());
-        for edit in ["explode", "arrayrect", "undo", "discard", "save_drawing"] {
+        for edit in ["explode", "arrayrect", "undo", "discard", ".dwg", ".dxf"] {
             assert!(!err.text().contains(edit), "an editing route is offered: {edit}");
         }
 
@@ -2063,36 +2001,36 @@ mod tests {
         let _limit = preview::lower_limit(300);
         let refusal_of = |r: Result<Reply, ToolError>| r.map(|_| ()).expect_err("a picture was made");
         // Way 1: the layer off. Drawn whole and written, complete.
-        let r = e.call("render_preview", &json!({"layers_off": ["REFS"]}), &c).unwrap().value;
+        let r = e.call("render", &json!({"layers_off": ["REFS"]}), &c).unwrap().value;
         let tile = &r["tiles"][0];
         assert_eq!(tile["blocks_expanded_total"], json!(15));
         assert_eq!(polylines(tile["svg"].as_str().unwrap()), 3 * 4);
-        let r = e.call("export", &json!({"path": "off.svg", "layers_off": ["Refs"]}), &c).unwrap().value;
+        let r = e.call("save", &json!({"path": "off.svg", "layers_off": ["Refs"]}), &c).unwrap().value;
         assert_eq!(r["saved"][0]["blocks_expanded_total"], json!(15));
         assert_eq!(polylines(&std::fs::read_to_string(dir.join("off.svg")).unwrap()), 12);
 
         // Way 2: the block as boxes (any case): the array is ONE outline, each single reference one.
-        let r = e.call("render_preview", &json!({"blocks_as_boxes": ["tree"]}), &c).unwrap().value;
+        let r = e.call("render", &json!({"blocks_as_boxes": ["tree"]}), &c).unwrap().value;
         let tile = &r["tiles"][0];
         assert_eq!(tile["blocks_expanded_total"], json!(4));
         assert_eq!(tile["blocks_drawn_as_boxes"], json!([{"block": "Tree", "outlines_drawn": 4}]));
         let svg = tile["svg"].as_str().unwrap();
         assert_eq!(polylines(svg), 4, "one outline per reference, the array one");
-        let r = e.call("export", &json!({"path": "boxed.svg", "blocks_as_boxes": ["Tree"]}), &c).unwrap().value;
+        let r = e.call("save", &json!({"path": "boxed.svg", "blocks_as_boxes": ["Tree"]}), &c).unwrap().value;
         assert_eq!(r["saved"][0]["blocks_drawn_as_boxes"], json!([{"block": "Tree", "outlines_drawn": 4}]));
         assert_eq!(std::fs::read_to_string(dir.join("boxed.svg")).unwrap(), svg);
         for f in ["boxed.png", "boxed.pdf"] {
-            let r = e.call("export", &json!({"path": f, "blocks_as_boxes": ["Tree"]}), &c).unwrap().value;
+            let r = e.call("save", &json!({"path": f, "blocks_as_boxes": ["Tree"]}), &c).unwrap().value;
             assert_eq!(r["saved"][0]["blocks_expanded_total"], json!(4), "{f}");
             assert!(std::fs::metadata(dir.join(f)).unwrap().len() > 100, "{f}");
         }
         // The pdf answer names the blocks too.
-        let r = e.call("export", &json!({"path": "boxed2.pdf", "blocks_as_boxes": ["Tree"]}), &c).unwrap().value;
+        let r = e.call("save", &json!({"path": "boxed2.pdf", "blocks_as_boxes": ["Tree"]}), &c).unwrap().value;
         assert_eq!(r["saved"][0]["blocks_drawn_as_boxes"], json!([{"block": "Tree", "outlines_drawn": 4}]));
 
         // Still over after a choice: refused again with the figures that choice leaves.
         let _tighter = preview::lower_limit(3);
-        let err = refusal_of(e.call("render_preview", &json!({"blocks_as_boxes": ["Tree"]}), &c));
+        let err = refusal_of(e.call("render", &json!({"blocks_as_boxes": ["Tree"]}), &c));
         assert_eq!(err.extra["blocks_expanded_total"], json!(4));
         assert_eq!(err.extra["blocks_expanded_limit"], json!(3));
         assert!(err.extra.get("heaviest_blocks").is_none(), "nothing is left to box");
@@ -2127,7 +2065,7 @@ mod tests {
         let (mut e, c, dir) = forest();
         let _limit = preview::lower_limit(300);
         // A frame for pdfbook: a closed polyline 420 x 297.
-        edit(&mut e, &c, json!({"ops": [{"op": "add", "type": "pline", "points": [[0, 0], [420, 0], [420, 297], [0, 297]], "closed": true}]}))
+        batch(&mut e, &c, json!({"commands": [{"command": "pline", "params": {"points": [[0, 0], [420, 0], [420, 297], [0, 297]], "closed": true}}]}))
             .unwrap();
         std::fs::write(dir.join("plan.svg"), "earlier").unwrap();
         let before = std::fs::read_dir(&dir).unwrap().count();
@@ -2148,7 +2086,7 @@ mod tests {
         ];
         for (cmd, params) in cmds {
             let err = e
-                .call("edit", &json!({"ops": [{"op": "command", "command": cmd, "params": params}]}), &c)
+                .call("batch", &json!({"commands": [{"command": cmd, "params": params}]}), &c)
                 .map(|_| ())
                 .expect_err(&format!("{cmd} {params} made a picture"));
             let known = cadcraft_engine::find_command(cmd).is_some();
@@ -2157,7 +2095,7 @@ mod tests {
                 assert!(
                     text.contains("block pieces")
                         && text.contains("no file was written")
-                        && text.contains("`export` tool")
+                        && text.contains("`save` tool")
                         && text.contains("blocks_as_boxes")
                         && text.contains("call it again"),
                     "{cmd}: {text}"
@@ -2170,7 +2108,7 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), before, "no file was written");
         // Under the limit (the real one) the same commands work.
         drop(_limit);
-        let r = e.call("edit", &json!({"ops": [{"op": "command", "command": "export", "params": {"path": "ok.svg"}}]}), &c);
+        let r = e.call("batch", &json!({"commands": [{"command": "export", "params": {"path": "ok.svg"}}]}), &c);
         assert!(r.is_ok() && dir.join("ok.svg").is_file(), "{:?}", r.map(|_| ()).err().map(|x| x.text()));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2187,7 +2125,7 @@ mod tests {
         let dir = scratch("plot-draws");
         let c = ctx(Some(dir.clone()), true);
         let mut e = Engine::default();
-        e.call("new_drawing", &json!({}), &c).unwrap();
+        e.call("new", &json!({}), &c).unwrap();
         let d = e.docs.list[0].session.doc_mut().unwrap();
         let t = tree_drawing(&[]);
         d.blocks.insert("Tree".into(), t.blocks["Tree"].clone());
@@ -2201,12 +2139,12 @@ mod tests {
         d.add(&Space::Paper(sheet.clone()), Common { layer: "NoPlot".into(), ..Common::default() }, tree_array(10, 10)).unwrap();
         let _limit = preview::lower_limit(100);
         let run = |e: &mut Engine, params: Value| {
-            e.call("edit", &json!({"ops": [{"op": "command", "command": "plot", "params": params}]}), &c).map(|_| ())
+            e.call("batch", &json!({"commands": [{"command": "plot", "params": params}]}), &c).map(|_| ())
         };
         // offLayers: the PDF would draw the 500 pieces of the layer that is off.
         let err = run(&mut e, json!({"layout": "Model", "path": "off.pdf", "offLayers": true})).unwrap_err();
         let text = format!("{} {}", err.reason, err.next_step);
-        assert!(text.contains("block pieces") && text.contains("no file was written") && text.contains("`export` tool"), "{text}");
+        assert!(text.contains("block pieces") && text.contains("no file was written") && text.contains("`save` tool"), "{text}");
         assert!(text.contains("needs 505 block pieces") && text.contains("at most 100"), "{text}");
         assert!(!dir.join("off.pdf").exists());
         // Without it the layer stays off and the PDF is the one tree: it is made.
@@ -2235,7 +2173,7 @@ mod tests {
         let dir = scratch("layout-refused");
         let c = ctx(Some(dir.clone()), true);
         let mut e = Engine::default();
-        e.call("new_drawing", &json!({}), &c).unwrap();
+        e.call("new", &json!({}), &c).unwrap();
         *e.docs.list[0].session.doc_mut().unwrap() = layout_drawing();
         let _limit = preview::lower_limit(300);
         std::fs::write(dir.join("l.svg"), "earlier").unwrap();
@@ -2244,11 +2182,11 @@ mod tests {
             json!({"space": "Layout1", "tiles": {"cols": 3, "rows": 3}}),
             json!({"space": "Layout1", "tiles": {"cols": 3, "rows": 3}, "output": "t.svg"}),
         ] {
-            let err = e.call("render_preview", &args, &c).map(|_| ()).unwrap_err();
+            let err = e.call("render", &args, &c).map(|_| ()).unwrap_err();
             assert_eq!(err.code, code::TOO_LARGE, "{args}");
             assert!(err.extra["blocks_expanded_total"].as_u64().unwrap() > 300);
         }
-        let err = e.call("export", &json!({"path": "l.svg", "space": "Layout1"}), &c).map(|_| ()).unwrap_err();
+        let err = e.call("save", &json!({"path": "l.svg", "space": "Layout1"}), &c).map(|_| ()).unwrap_err();
         assert_eq!(err.code, code::TOO_LARGE);
         assert_eq!(std::fs::read_to_string(dir.join("l.svg")).unwrap(), "earlier");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
@@ -2263,9 +2201,9 @@ mod tests {
         let (mut e, c, dir) = forest();
         for bad in [json!(5), json!([123]), json!({"a": 1}), json!(["Tree", null]), json!(true)] {
             for (tool, args) in [
-                ("render_preview", json!({"blocks_as_boxes": bad})),
-                ("export", json!({"path": "b.svg", "blocks_as_boxes": bad})),
-                ("export", json!({"path": "b.pdf", "blocks_as_boxes": bad})),
+                ("render", json!({"blocks_as_boxes": bad})),
+                ("save", json!({"path": "b.svg", "blocks_as_boxes": bad})),
+                ("save", json!({"path": "b.pdf", "blocks_as_boxes": bad})),
             ] {
                 let err = e.call(tool, &args, &c).map(|_| ()).unwrap_err();
                 assert_eq!(err.code, code::INVALID_ARGUMENT, "{tool} {args}");
@@ -2281,7 +2219,7 @@ mod tests {
         let d = e.docs.list[0].drawing().unwrap();
         for opts in [json!({"blocks_as_boxes": 5}), json!({"blocks_as_boxes": ["Nope"]}), json!({"blocks_as_boxes": [1]})] {
             let msg = cadcraft_io::plot_complete(d, &Space::Model, &opts, 300, None).map(|_| ()).unwrap_err().to_string();
-            assert!(msg.contains("call again") && (msg.contains("[\"Tree\", \"Chair\"]") || msg.contains("read_drawing")), "{msg}");
+            assert!(msg.contains("call again") && (msg.contains("[\"Tree\", \"Chair\"]") || msg.contains("inspect")), "{msg}");
             assert!(cadcraft_io::plot(d, &Space::Model, &opts).is_err(), "{opts}");
             assert!(
                 cadcraft_io::plotter::plot(d, &Space::Model, &json!({"output": "png", "blocks_as_boxes": opts["blocks_as_boxes"]})).is_err(),
@@ -2296,11 +2234,11 @@ mod tests {
         // An unknown name on the io path: named, nearest names, where the list is.
         let msg = cadcraft_io::plot(d, &Space::Model, &json!({"blocks_as_boxes": ["Tre"]})).unwrap_err().to_string();
         assert!(
-            msg.contains("`Tre`") && msg.contains("nearest block names: Tree") && msg.contains("read_drawing") && msg.contains("call again"),
+            msg.contains("`Tre`") && msg.contains("nearest block names: Tree") && msg.contains("inspect") && msg.contains("call again"),
             "{msg}"
         );
         let msg = cadcraft_io::plotter::plot(d, &Space::Model, &json!({"output": "png", "blocks_as_boxes": ["Tree"]})).unwrap_err().to_string();
-        assert!(msg.contains("`export` tool") && msg.contains("call again"), "{msg}");
+        assert!(msg.contains("`save` tool") && msg.contains("call again"), "{msg}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2397,7 +2335,7 @@ mod tests {
             ("layout.saveas", json!({"path": "t.svg"})),
         ];
         for (cmd, params) in refused {
-            let r = e.call("edit", &json!({"ops": [{"op": "command", "command": cmd, "params": params}]}), &c).map(|_| ());
+            let r = e.call("batch", &json!({"commands": [{"command": cmd, "params": params}]}), &c).map(|_| ());
             // `saveas` and the like are refused by edit itself; the rest by the picture rule.
             let text = match r {
                 Err(err) => format!("{} {}", err.reason, err.next_step),
@@ -2405,7 +2343,7 @@ mod tests {
             };
             assert!(
                 text.contains("block pieces")
-                    || text.contains("not run inside edit")
+                    || text.contains("not run as a command here")
                     || text.contains("unknown")
                     || text.contains("no layout")
                     || text.contains("layout"),
@@ -2415,31 +2353,31 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), before, "no file was written");
         // The engine's export does not draw boxes: given them it refuses, naming the tool that takes them.
         let r =
-            e.call("edit", &json!({"ops": [{"op": "command", "command": "export", "params": {"path": "b.pdf", "blocks_as_boxes": ["Tree"]}}]}), &c);
+            e.call("batch", &json!({"commands": [{"command": "export", "params": {"path": "b.pdf", "blocks_as_boxes": ["Tree"]}}]}), &c);
         let text = r.map(|_| ()).unwrap_err().text();
-        assert!(text.contains("does not draw blocks as boxes") && text.contains("`export` tool") && text.contains("call again"), "{text}");
+        assert!(text.contains("does not draw blocks as boxes") && text.contains("`save` tool") && text.contains("call again"), "{text}");
         assert!(!dir.join("b.pdf").exists());
         // Names are checked as the tools check them: nearest names, where the list is, call again.
         let r = e.call(
-            "edit",
-            &json!({"ops": [{"op": "command", "command": "plot", "params": {"layout": "Model", "path": "p.pdf", "blocks_as_boxes": ["Tre"]}}]}),
+            "batch",
+            &json!({"commands": [{"command": "plot", "params": {"layout": "Model", "path": "p.pdf", "blocks_as_boxes": ["Tre"]}}]}),
             &c,
         );
         let text = r.map(|_| ()).unwrap_err().text();
         assert!(
-            text.contains("`Tre`") && text.contains("nearest block names: Tree") && text.contains("read_drawing") && text.contains("call again"),
+            text.contains("`Tre`") && text.contains("nearest block names: Tree") && text.contains("inspect") && text.contains("call again"),
             "{text}"
         );
         let r = e.call(
-            "edit",
-            &json!({"ops": [{"op": "command", "command": "plot", "params": {"layout": "Model", "path": "p.pdf", "blocks_as_boxes": "Tree"}}]}),
+            "batch",
+            &json!({"commands": [{"command": "plot", "params": {"layout": "Model", "path": "p.pdf", "blocks_as_boxes": "Tree"}}]}),
             &c,
         );
         assert!(r.map(|_| ()).unwrap_err().text().contains("must be a list of block names"));
         // plot to pdf with the boxes: counted with them and drawn with them, so the file is complete.
         let r = e.call(
-            "edit",
-            &json!({"ops": [{"op": "command", "command": "plot", "params": {"layout": "Model", "path": "boxed.pdf", "blocks_as_boxes": ["Tree"]}}]}),
+            "batch",
+            &json!({"commands": [{"command": "plot", "params": {"layout": "Model", "path": "boxed.pdf", "blocks_as_boxes": ["Tree"]}}]}),
             &c,
         );
         assert!(r.is_ok() && std::fs::read(dir.join("boxed.pdf")).unwrap().starts_with(b"%PDF"), "{:?}", r.map(|_| ()).err().map(|x| x.text()));
@@ -2447,7 +2385,7 @@ mod tests {
     }
 
     /// `saveas`, `qsave`, `document.bytes` and `wblock` write no boxes (`layout.saveas` writes only drawing files, never a picture): given `blocks_as_boxes` with
-    /// a picture file they refuse, naming the `export` tool (they used to ignore it), and write nothing.
+    /// a picture file they refuse, naming the `save` tool (they used to ignore it), and write nothing.
     #[test]
     fn a_blocks_as_boxes_given_to_a_save_command_is_refused_naming_export() {
         install_io();
@@ -2465,7 +2403,7 @@ mod tests {
         for (cmd, params) in cases {
             let text = s.execute(cmd, &params).map(|_| ()).expect_err(&format!("{cmd} ignored blocks_as_boxes")).to_string();
             assert!(
-                text.contains("does not draw blocks as boxes") && text.contains("`export` tool") && text.contains("call again"),
+                text.contains("does not draw blocks as boxes") && text.contains("`save` tool") && text.contains("call again"),
                 "{cmd}: {text}"
             );
         }
@@ -2481,11 +2419,11 @@ mod tests {
     fn refused_tile_entries_are_answered_within_the_answer_rule() {
         let (mut e, c, dir) = forest();
         let _limit = preview::lower_limit(300);
-        let r = e.call("render_preview", &json!({"tiles": {"cols": 1, "rows": 3}}), &c).unwrap().value;
+        let r = e.call("render", &json!({"tiles": {"cols": 1, "rows": 3}}), &c).unwrap().value;
         assert_eq!(r["returned"], json!(3), "{r}");
         assert_eq!(r["tiles"][0]["picture_made"], json!(false));
         assert!(r.get("continue_from").is_none());
-        let r = e.call("render_preview", &json!({"tiles": {"cols": 1, "rows": 3}, "continue_from": 1}), &c).unwrap().value;
+        let r = e.call("render", &json!({"tiles": {"cols": 1, "rows": 3}, "continue_from": 1}), &c).unwrap().value;
         assert_eq!(r["returned"], json!(2));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2637,10 +2575,10 @@ mod tests {
         let (mut e, c, dir) = forest();
         std::fs::write(dir.join("keep.svg"), "earlier").unwrap();
         let calls = [
-            ("render_preview", json!({"output": "t"})),
-            ("render_preview", json!({"output": "t", "format": "png"})),
-            ("export", json!({"path": "keep.svg"})),
-            ("export", json!({"path": "s.png"})),
+            ("render", json!({"output": "t"})),
+            ("render", json!({"output": "t", "format": "png"})),
+            ("save", json!({"path": "keep.svg"})),
+            ("save", json!({"path": "s.png"})),
         ];
         for (tool, args) in calls {
             c.cancel.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -2735,14 +2673,14 @@ mod tests {
         // Without it, nothing is said.
         let r = s.execute("document.bytes", &json!({"format": "dxf"})).unwrap();
         assert!(r.get("blocks_as_boxes_note").is_none(), "{r}");
-        // The tools: save_drawing and export to dxf / dwg.
-        let r = e.call("save_drawing", &json!({"path": "t.dxf", "blocks_as_boxes": ["Tree"]}), &c).unwrap().value;
+        // The tool: save to dxf / dwg.
+        let r = e.call("save", &json!({"path": "t.dxf", "blocks_as_boxes": ["Tree"]}), &c).unwrap().value;
         assert_eq!((r["blocks_as_boxes_used"].clone(), r["blocks_as_boxes_note"].as_str()), (json!(false), Some(note)), "{r}");
         for f in ["t2.dxf", "t3.dwg"] {
-            let r = e.call("export", &json!({"path": f, "blocks_as_boxes": ["Tree"]}), &c).unwrap().value;
+            let r = e.call("save", &json!({"path": f, "blocks_as_boxes": ["Tree"]}), &c).unwrap().value;
             assert_eq!((r["blocks_as_boxes_used"].clone(), r["blocks_as_boxes_note"].as_str()), (json!(false), Some(note)), "{f}: {r}");
         }
-        let r = e.call("export", &json!({"path": "t4.dxf"}), &c).unwrap().value;
+        let r = e.call("save", &json!({"path": "t4.dxf"}), &c).unwrap().value;
         assert!(r.get("blocks_as_boxes_note").is_none(), "{r}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2761,9 +2699,9 @@ mod tests {
     fn an_unknown_block_name_is_refused_naming_it() {
         let (mut e, c, dir) = forest();
         for tool_args in [
-            ("render_preview", json!({"blocks_as_boxes": ["Tre", "tree"]})),
-            ("export", json!({"path": "u.svg", "blocks_as_boxes": ["Tre"]})),
-            ("export", json!({"path": "u.pdf", "blocks_as_boxes": ["Tre"]})),
+            ("render", json!({"blocks_as_boxes": ["Tre", "tree"]})),
+            ("save", json!({"path": "u.svg", "blocks_as_boxes": ["Tre"]})),
+            ("save", json!({"path": "u.pdf", "blocks_as_boxes": ["Tre"]})),
         ] {
             let err = e.call(tool_args.0, &tool_args.1, &c).map(|_| ()).unwrap_err();
             assert_eq!(err.code, code::NOT_FOUND, "{}", tool_args.1);
@@ -2775,7 +2713,7 @@ mod tests {
             assert_eq!(err.extra["unknown_blocks"], json!(["Tre"]));
             assert_eq!(err.extra["closest"]["Tre"][0], json!("Tree"));
             assert!(
-                err.next_step.contains("read_drawing section \"blocks\"")
+                err.next_step.contains("inspect section \"blocks\"")
                     && err.next_step.contains("call again with blocks_as_boxes names taken from that list"),
                 "{}",
                 err.next_step
@@ -2795,7 +2733,7 @@ mod tests {
         let dir = scratch("tiles-limit");
         let c = ctx(Some(dir.clone()), true);
         let mut e = Engine::default();
-        e.call("new_drawing", &json!({}), &c).unwrap();
+        e.call("new", &json!({}), &c).unwrap();
         let d = e.docs.list[0].session.doc_mut().unwrap();
         d.blocks.insert("Tree".into(), tree_drawing(&[]).blocks["Tree"].clone());
         // 40 references (200 pieces) on the left, 2 (10 pieces) far right.
@@ -2809,7 +2747,7 @@ mod tests {
         }
         let _limit = preview::lower_limit(100);
         std::fs::write(dir.join("t-c0r0.svg"), "earlier").unwrap();
-        let r = e.call("render_preview", &json!({"tiles": {"cols": 2, "rows": 1}, "output": "t.svg"}), &c).unwrap().value;
+        let r = e.call("render", &json!({"tiles": {"cols": 2, "rows": 1}, "output": "t.svg"}), &c).unwrap().value;
         let t = r["tiles"].as_array().unwrap();
         assert_eq!(t.len(), 2);
         assert_eq!(t[0]["picture_made"], json!(false));
@@ -2821,14 +2759,14 @@ mod tests {
         assert!(dir.join("t-c1r0.svg").is_file());
         assert_eq!(std::fs::read_to_string(dir.join("t-c0r0.svg")).unwrap(), "earlier");
         // Inline: the refused tile carries no picture, the other does.
-        let r = e.call("render_preview", &json!({"tiles": {"cols": 2, "rows": 1}}), &c).unwrap().value;
+        let r = e.call("render", &json!({"tiles": {"cols": 2, "rows": 1}}), &c).unwrap().value;
         assert!(r["tiles"][0].get("svg").is_none() && r["tiles"][0]["refused"]["code"] == json!("too_large"));
         assert!(r["tiles"][1]["svg"].as_str().unwrap().contains("<polyline"));
-        let r = e.call("render_preview", &json!({"tiles": {"cols": 2, "rows": 1}, "format": "png"}), &c).unwrap();
+        let r = e.call("render", &json!({"tiles": {"cols": 2, "rows": 1}, "format": "png"}), &c).unwrap();
         assert_eq!(r.extra.len(), 1, "one image: the tile that fits");
         // One tile asked for: the call's error.
         let err =
-            e.call("render_preview", &json!({"tiles": {"cols": 2, "rows": 1}, "tile": [0, 0], "output": "one.svg"}), &c).map(|_| ()).unwrap_err();
+            e.call("render", &json!({"tiles": {"cols": 2, "rows": 1}, "tile": [0, 0], "output": "one.svg"}), &c).map(|_| ()).unwrap_err();
         assert_eq!(err.code, code::TOO_LARGE);
         assert!(!dir.join("one-c0r0.svg").exists() && !dir.join("one.svg").exists());
         let _ = std::fs::remove_dir_all(&dir);
@@ -2843,7 +2781,7 @@ mod tests {
         let dir = scratch("pdf-limit");
         let c = ctx(Some(dir.clone()), true);
         let mut e = Engine::default();
-        e.call("new_drawing", &json!({}), &c).unwrap();
+        e.call("new", &json!({}), &c).unwrap();
         let d = e.docs.list[0].session.doc_mut().unwrap();
         d.blocks.insert("Tree".into(), tree_drawing(&[]).blocks["Tree"].clone());
         let names: Vec<String> = d.layouts.iter().map(|l| l.name.clone()).collect();
@@ -2853,7 +2791,7 @@ mod tests {
         d.add(&Space::Paper(names[1].clone()), Common::default(), tree_array(10, 10)).unwrap();
         let _limit = preview::lower_limit(50);
         std::fs::write(dir.join("book.pdf"), "earlier").unwrap();
-        let err = e.call("export", &json!({"path": "book.pdf", "space": "all"}), &c).map(|_| ()).unwrap_err();
+        let err = e.call("save", &json!({"path": "book.pdf", "space": "all"}), &c).map(|_| ()).unwrap_err();
         assert_eq!(err.code, code::TOO_LARGE);
         assert_eq!(std::fs::read_to_string(dir.join("book.pdf")).unwrap(), "earlier");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
@@ -2865,7 +2803,7 @@ mod tests {
         assert_eq!(err.extra["sheets_within_limit"].as_array().unwrap().len(), 2);
         assert!(words(&err.to_value()).contains("only places the drawing on the page"));
         // Boxes: the sheet is one piece, the file is written over the earlier one (kept as OLD_).
-        let r = e.call("export", &json!({"path": "book.pdf", "space": "all", "blocks_as_boxes": ["Tree"]}), &c).unwrap().value;
+        let r = e.call("save", &json!({"path": "book.pdf", "space": "all", "blocks_as_boxes": ["Tree"]}), &c).unwrap().value;
         let saved = &r["saved"][0];
         assert_eq!(saved["blocks_drawn_as_boxes"], json!([{"block": "Tree", "outlines_drawn": 3}]));
         assert_eq!(saved["sheets"].as_array().unwrap().len(), 3);
@@ -2878,13 +2816,13 @@ mod tests {
     #[test]
     fn under_the_limit_the_answer_is_the_count_and_nothing_else() {
         let (mut e, c, dir) = forest();
-        let r = e.call("render_preview", &json!({}), &c).unwrap().value;
+        let r = e.call("render", &json!({}), &c).unwrap().value;
         let tile = &r["tiles"][0];
         assert_eq!(tile["blocks_expanded_total"], json!(4_515));
         for k in ["refused", "picture_made", "ways_through", "blocks_truncated", "blocks_drawn_as_boxes", "heaviest_blocks"] {
             assert!(tile.get(k).is_none(), "{k}: {tile}");
         }
-        let r = e.call("export", &json!({"path": "all.svg"}), &c).unwrap().value;
+        let r = e.call("save", &json!({"path": "all.svg"}), &c).unwrap().value;
         assert_eq!(r["saved"][0]["blocks_expanded_total"], json!(4_515));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2902,7 +2840,7 @@ mod tests {
         };
         let e = preview::refusal(300, u64::MAX, preview::Through::Model, &huge, &[], 1_000_000);
         let text = format!("{} {}", e.to_value(), e.text());
-        assert!(!text.contains("18446744073709551615") && !text.contains("at least") && !text.contains("render_preview with tiles"), "{text}");
+        assert!(!text.contains("18446744073709551615") && !text.contains("at least") && !text.contains("render with tiles"), "{text}");
         assert_eq!(e.extra["blocks_expanded_total"], json!(words_only));
         assert_eq!(e.extra["largest_object"]["blocks_expanded_total"], json!(words_only));
         assert!(e.reason.contains(words_only));
@@ -2970,49 +2908,54 @@ mod tests {
         assert!(pdf.contains("only places the drawing on the page"), "{pdf}");
     }
 
-    /// The descriptions of `render_preview` and `export` say what a picture over the limit does (no
-    /// picture, no file), what each field that can be a number or a string is, what
-    /// `blocks_as_boxes` draws and what the answer names; neither tells the agent to change the
-    /// drawing to get a picture, and the old vocabulary of a cut picture is gone.
+    /// The picture limit is said once, in the instructions (item 29.9, S4): what a picture over the limit does (no picture, no file),
+    /// what each field that can be a number or a string is, what `blocks_as_boxes` draws and what the answer names; it never tells the
+    /// agent to change the drawing to get a picture, and the old vocabulary of a cut picture is gone. `render` and `save` point to it.
     #[test]
     fn the_descriptions_document_the_limit_and_the_boxes() {
-        let defs = definitions();
-        for tool in ["render_preview", "export"] {
-            let d = defs.iter().find(|t| t["name"] == tool).unwrap()["description"].as_str().unwrap().to_string();
-            for field in [
-                "blocks_expanded_total",
-                "blocks_expanded_limit",
-                "largest_object.blocks_expanded_total",
-                "blocks_expanded_total_if_off",
-                "heaviest_blocks",
-                "blocks_expanded_total_if_boxed",
-                "decimal string above 2^53",
-                "more than can be counted",
-                "blocks_as_boxes",
-                "blocks_drawn_as_boxes",
-                "ONE outline",
-                "NOT made",
-                "too_large",
-                "2,000,000 block pieces",
-            ] {
-                assert!(d.contains(field), "{tool}: {field}");
-            }
-            for gone in ["blocks_truncated", "blocks_not_drawn", "is the first", "went past the limit"] {
-                assert!(!d.contains(gone), "{tool} still describes a cut picture: {gone}");
-            }
-            for edit in ["explode", "arrayrect", "discard", "undo", "save_drawing"] {
-                assert!(!d.contains(edit), "{tool} names an editing route: {edit}");
-            }
-            let props = defs.iter().find(|t| t["name"] == tool).unwrap()["inputSchema"]["properties"].clone();
-            assert!(props.get("blocks_as_boxes").is_some(), "{tool}");
+        let d = PICTURE_LIMIT;
+        for field in [
+            "blocks_expanded_total",
+            "blocks_expanded_limit",
+            "largest_object.blocks_expanded_total",
+            "blocks_expanded_total_if_off",
+            "heaviest_blocks",
+            "blocks_expanded_total_if_boxed",
+            "decimal string above 2^53",
+            "more than can be counted",
+            "blocks_as_boxes",
+            "blocks_drawn_as_boxes",
+            "ONE outline",
+            "NOT made",
+            "too_large",
+            "2,000,000 block pieces",
+        ] {
+            assert!(d.contains(field), "{field}");
         }
-        let export = defs.iter().find(|t| t["name"] == "export").unwrap()["description"].as_str().unwrap().to_string();
-        assert!(export.contains("sheet_numbers_over_limit") && export.contains("no PDF is written"), "{export}");
+        for gone in ["blocks_truncated", "blocks_not_drawn", "is the first", "went past the limit"] {
+            assert!(!d.contains(gone), "the limit still describes a cut picture: {gone}");
+        }
+        let defs = definitions();
+        for tool in ["render", "save"] {
+            let t = defs.iter().find(|t| t["name"] == tool).unwrap();
+            let desc = t["description"].as_str().unwrap();
+            assert!(desc.contains("picture limit in the instructions"), "{tool}: {desc}");
+            for text in [d, desc] {
+                for edit in ["explode", "arrayrect", "discard", "undo", "execute", "batch"] {
+                    assert!(!text.contains(edit), "{tool} names an editing route: {edit}");
+                }
+            }
+            assert!(t["inputSchema"]["properties"].get("blocks_as_boxes").is_some(), "{tool}");
+            // (said once: the long text is not repeated in a tool's description)
+            assert!(!desc.contains("decimal string above 2^53"), "{tool} repeats the limit");
+        }
+        let save = defs.iter().find(|t| t["name"] == "save").unwrap()["description"].as_str().unwrap().to_string();
+        assert!(save.contains("sheet_numbers_over_limit") && save.contains("no PDF is written"), "{save}");
     }
 
     /// Annotative dimensions are drawn from their definition, so a drawing of them is a complete
     /// picture (the build expands nothing) even though the stored blocks they name hold more than
-    /// the limit: render_preview and export (svg and png) still DRAW it (a count that read the
+    /// the limit: render and save (svg and png) still DRAW it (a count that read the
     /// block table naively would refuse a picture the build draws whole).
     #[test]
     fn a_picture_of_annotative_dimensions_is_still_drawn() {
@@ -3021,7 +2964,7 @@ mod tests {
         let dir = scratch("annotative-dims");
         let c = ctx(Some(dir.clone()), true);
         let mut e = Engine::default();
-        e.call("new_drawing", &json!({}), &c).unwrap();
+        e.call("new", &json!({}), &c).unwrap();
         let d = e.docs.list[0].session.doc_mut().unwrap();
         // 50,000 lines in the block each dimension names: 41 dimensions would count 2,050,041 > 2,000,000.
         let mut b = Block::new("DB");
@@ -3062,18 +3005,18 @@ mod tests {
         assert_eq!(naive, 41 * 50_000);
         assert!(naive > cadcraft_engine::render::MAX_BLOCK_EXPANSION as u64);
         dims(d, &annotative);
-        let r = e.call("render_preview", &json!({}), &c).unwrap().value;
+        let r = e.call("render", &json!({}), &c).unwrap().value;
         let tile = &r["tiles"][0];
         assert_eq!(tile["blocks_expanded_total"], json!(0), "{tile}");
         assert!(
             tile["svg"].as_str().is_some_and(|s| s.contains("<polyline")) && tile.get("refused").is_none() && tile.get("ways_through").is_none(),
             "{tile}"
         );
-        let r = e.call("render_preview", &json!({"format": "png"}), &c).unwrap().value;
+        let r = e.call("render", &json!({"format": "png"}), &c).unwrap().value;
         assert!(r["tiles"][0].get("refused").is_none() && r["tiles"][0]["blocks_expanded_total"] == json!(0), "{r}");
         assert_eq!(r["returned"], json!(1));
         for f in ["a.svg", "a.png"] {
-            let r = e.call("export", &json!({"path": f}), &c).unwrap().value;
+            let r = e.call("save", &json!({"path": f}), &c).unwrap().value;
             let saved = &r["saved"][0];
             assert_eq!(saved["blocks_expanded_total"], json!(0), "{f}: {saved}");
             assert!(saved.get("refused").is_none() && saved.get("ways_through").is_none() && dir.join(f).is_file(), "{f}: {saved}");
@@ -3110,7 +3053,7 @@ mod tests {
         assert!(ways.contains(&big.hex()) && ways.contains("block Tree") && ways.contains("4500"), "{ways}");
         assert!(!ways.contains("at least") && !ways.contains("draw it in windows"), "windows are not advised: {ways}");
         assert!(ways.contains("reading is not affected"), "{ways}");
-        for edit in ["explode", "arrayrect", "undo", "discard", "save_drawing", "edit"] {
+        for edit in ["explode", "arrayrect", "undo", "discard", ".dwg", ".dxf", "edit", "execute", "batch"] {
             assert!(!ways.contains(edit) && !note.to_string().contains(edit), "an editing route is offered: {edit}");
         }
         // Windows really do not help: every tile that reaches the array is over the limit.
@@ -3419,7 +3362,7 @@ mod tests {
         let (mut e, _) = svg_sample();
         std::fs::write(dir.join("plan.svg"), "earlier").unwrap();
         c.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-        assert!(e.call("export", &json!({"path": "plan.svg"}), &c).is_err());
+        assert!(e.call("save", &json!({"path": "plan.svg"}), &c).is_err());
         assert_eq!(std::fs::read_to_string(dir.join("plan.svg")).unwrap(), "earlier");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 
@@ -3456,5 +3399,244 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("plan.svg")).unwrap(), "earlier");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file, no OLD_ copy");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ------------------------------------------------------------------ item 29.9: the shared vocabulary
+
+    /// The tools are the vocabulary the craft engines share, and no old name answers (owner 2026-11-14).
+    #[test]
+    fn the_tools_are_the_shared_vocabulary() {
+        let names: Vec<String> = definitions().iter().map(|d| d["name"].as_str().unwrap().to_string()).collect();
+        assert_eq!(names, ["list_commands", "execute", "batch", "new", "open", "save", "close", "inspect", "render"]);
+        let (mut e, c) = engine();
+        for old in
+            ["open_drawing", "new_drawing", "read_drawing", "search_drawing", "render_preview", "export", "edit", "save_drawing", "close_drawing", "roundtrip_check"]
+        {
+            assert_eq!(e.call(old, &json!({}), &c).map(|_| ()).unwrap_err().code, code::NOT_FOUND, "{old}");
+        }
+    }
+
+    /// execute runs one command (or one command line) and answers its result; a failure is that command's own error and nothing
+    /// of it is kept. A command is {command, params} or {text}: anything else is refused in words.
+    #[test]
+    fn execute_runs_one_command_and_batch_takes_commands_only() {
+        let (mut e, c) = engine();
+        let r = e.call("execute", &json!({"command": "circle", "params": {"center": [0, 0], "radius": 2}}), &c).unwrap().value;
+        assert!(r["result"]["handle"].is_string() && r["entities"] == 1 && r.get("results").is_none(), "{r}");
+        let r = e.call("execute", &json!({"text": "circle {\"center\": [5, 5], \"radius\": 1}"}), &c).unwrap().value;
+        assert_eq!(r["entities"], 2, "{r}");
+        let undo = labels(&e);
+        let err = e.call("execute", &json!({"command": "no-such-command"}), &c).map(|_| ()).unwrap_err();
+        assert_eq!(err.code, code::NOT_FOUND);
+        assert!(err.reason.contains("unknown command `no-such-command`") && !err.reason.contains("command 0"), "{}", err.reason);
+        assert_eq!(labels(&e), undo);
+        let err = e.call("execute", &json!({"command": "saveas", "params": {"path": "x.dxf"}}), &c).map(|_| ()).unwrap_err();
+        assert!(err.next_step.contains("the tools open, new, save and close"), "{}", err.text());
+        for (bad, says) in [
+            (json!({"op": "add", "type": "line", "points": [[0, 0], [1, 1]]}), "each command is {command, params} or {text}"),
+            (json!({"command": "line", "points": [[0, 0], [1, 1]]}), "`points` is not part of a command (only command and params)"),
+            (json!({"command": "line", "params": [1]}), "`params` takes an object"),
+            (json!({"command": 5}), "`command` takes a text"),
+        ] {
+            let err = e.call("batch", &json!({"commands": [bad]}), &c).map(|_| ()).unwrap_err();
+            assert!(err.reason.contains(says), "{bad}: {}", err.reason);
+        }
+        assert_eq!(e.call("batch", &json!({"commands": []}), &c).map(|_| ()).unwrap_err().code, code::INVALID_ARGUMENT);
+        assert_eq!(labels(&e), undo, "nothing of a refused call is kept");
+        // a batch: all or nothing, or keepGoing
+        let ok = json!({"command": "line", "params": {"points": [[0, 0], [9, 9]]}});
+        let err = e.call("batch", &json!({"commands": [ok.clone(), {"command": "nope"}]}), &c).map(|_| ()).unwrap_err();
+        assert!(err.reason.starts_with("command 1 failed") && err.next_step.contains("keepGoing: true"), "{}", err.text());
+        assert_eq!(state(&e).doc.entity_count(), 2);
+        let r = batch(&mut e, &c, json!({"keepGoing": true, "commands": [ok, {"command": "nope"}]})).unwrap();
+        assert_eq!((r["applied"].as_u64(), r["failed"].as_u64()), (Some(1), Some(1)), "{r}");
+        assert_eq!(r["failed_commands"][0]["op"], "nope", "{r}");
+        assert_eq!(state(&e).doc.entity_count(), 3);
+    }
+
+    /// attedit sets an attribute on every reference given (handles) or every reference of a block (block), in model space and
+    /// every layout; blocks.delete erases a block's references everywhere and purges it, or refuses with nothing done.
+    #[test]
+    fn attedit_by_block_and_blocks_delete_are_commands() {
+        let (mut e, c) = engine();
+        let r = batch(
+            &mut e,
+            &c,
+            json!({"commands": [
+                {"command": "line", "params": {"points": [[0, 0], [10, 0]]}},
+                {"command": "attdef", "params": {"tag": "NO", "prompt": "Number", "default": "1", "at": [0, 5], "height": 1}}
+            ]}),
+        )
+        .unwrap();
+        let (l, t) = (made(&r, 0), made(&r, 1));
+        let r = batch(
+            &mut e,
+            &c,
+            json!({"commands": [
+                {"command": "block", "params": {"name": "B", "base": [0, 0], "handles": [l, t], "keep": "delete"}},
+                {"command": "insert", "params": {"name": "B", "at": [100, 0]}},
+                {"command": "insert", "params": {"name": "B", "at": [0, 50]}},
+                {"command": "layout.set", "params": {"name": "Layout1"}},
+                {"command": "insert", "params": {"name": "B", "at": [5, 5]}},
+                {"command": "layout.set", "params": {"name": "Model"}}
+            ]}),
+        )
+        .unwrap();
+        let (a, b) = (made(&r, 1), made(&r, 2));
+        let values = |e: &Engine| -> Vec<String> {
+            let d = e.docs.list[0].session.doc().unwrap();
+            let mut v: Vec<String> = d
+                .model
+                .iter()
+                .chain(d.layouts.iter().flat_map(|l| l.entities.iter()))
+                .filter_map(|x| match &x.kind {
+                    EntityKind::Insert(i) => Some(i.attribs.iter().map(|a| a.text.value.clone()).collect::<Vec<_>>().join(",")),
+                    _ => None,
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        let r = e.call("execute", &json!({"command": "attedit", "params": {"block": "b", "values": {"no": "7"}}}), &c).unwrap().value;
+        assert_eq!((r["result"]["changed"].as_u64(), r["result"]["references"].as_u64()), (Some(3), Some(3)), "{r}");
+        assert_eq!(values(&e), ["7", "7", "7"]);
+        let r = e.call("execute", &json!({"command": "attedit", "params": {"handles": [a, b], "values": {"NO": "8", "X": "1"}}}), &c).unwrap().value;
+        assert_eq!((r["result"]["changed"].as_u64(), r["result"]["unknownTags"].clone()), (Some(2), json!(["X"])), "{r}");
+        assert_eq!(values(&e), ["7", "8", "8"]);
+        let err = e.call("execute", &json!({"command": "attedit", "params": {"block": "B", "handle": a, "values": {}}}), &c).map(|_| ()).unwrap_err();
+        assert!(err.reason.contains("not both"), "{}", err.reason);
+        let err = e.call("execute", &json!({"command": "attedit", "params": {"block": "Nope", "values": {}}}), &c).map(|_| ()).unwrap_err();
+        assert!(err.reason.contains("no reference of block `Nope`"), "{}", err.reason);
+        // a reference on a locked layer: refused, nothing done
+        let before = state(&e).doc.clone();
+        batch(&mut e, &c, json!({"commands": [{"command": "layer.new", "params": {"name": "L"}}, {"command": "properties.set", "params": {"handles": [a], "layer": "L"}}, {"command": "layer.set", "params": {"name": "L", "locked": true}}]})).unwrap();
+        let err = e.call("execute", &json!({"command": "blocks.delete", "params": {"name": "B"}}), &c).map(|_| ()).unwrap_err();
+        assert!(err.reason.contains("locked layers (L)"), "{}", err.reason);
+        batch(&mut e, &c, json!({"commands": [{"command": "layer.set", "params": {"name": "L", "locked": false}}]})).unwrap();
+        let r = e.call("execute", &json!({"command": "blocks.delete", "params": {"name": "b"}}), &c).unwrap().value;
+        assert_eq!((r["result"]["erased"].as_u64(), r["result"]["purged"].clone()), (Some(3), json!(["B"])), "{r}");
+        let d = e.docs.list[0].session.doc().unwrap();
+        assert!(d.block("B").is_none() && values(&e).is_empty());
+        let _ = before;
+        // still used inside another block: refused, the references stay
+        let (mut e, c) = engine();
+        let r = batch(&mut e, &c, json!({"commands": [{"command": "line", "params": {"points": [[0, 0], [1, 0]]}}]})).unwrap();
+        let l = made(&r, 0);
+        let r = batch(&mut e, &c, json!({"commands": [
+            {"command": "block", "params": {"name": "Inner", "base": [0, 0], "handles": [l], "keep": "delete"}},
+            {"command": "insert", "params": {"name": "Inner", "at": [0, 0]}},
+            {"command": "insert", "params": {"name": "Inner", "at": [5, 0]}}
+        ]})).unwrap();
+        let i1 = made(&r, 1);
+        batch(&mut e, &c, json!({"commands": [{"command": "block", "params": {"name": "Outer", "base": [0, 0], "handles": [i1], "keep": "retain"}}]})).unwrap();
+        let n = state(&e).doc.entity_count();
+        let err = e.call("execute", &json!({"command": "blocks.delete", "params": {"name": "Inner"}}), &c).map(|_| ()).unwrap_err();
+        assert!(err.reason.contains("still used inside block `Outer`"), "{}", err.reason);
+        assert_eq!(state(&e).doc.entity_count(), n, "the references stay");
+        assert!(state(&e).doc.block("Inner").is_some());
+        // PURGE leaves a block named inside a block that stays, and purges the outer one first when both go (AutoCAD's nested purge)
+        let hs: Vec<String> = state(&e).doc.model.iter().map(|x| x.handle.hex()).collect();
+        batch(&mut e, &c, json!({"commands": [{"command": "erase", "params": {"handles": hs}}]})).unwrap();
+        e.call("execute", &json!({"command": "purge", "params": {"type": "blocks", "names": "Inner"}}), &c).unwrap();
+        assert!(state(&e).doc.block("Inner").is_some(), "Outer still names it");
+        e.call("execute", &json!({"command": "purge", "params": {"type": "blocks", "names": "Inner,Outer"}}), &c).unwrap();
+        assert!(state(&e).doc.block("Inner").is_none() && state(&e).doc.block("Outer").is_none());
+    }
+
+    /// save: dwg / dxf / dwt save the drawing there (it is on that file after, a save counted); pdf / svg / png write a copy and
+    /// the drawing stays on its file; what only the other kind reads is refused; another format is refused.
+    #[test]
+    fn save_saves_the_drawing_or_writes_a_copy() {
+        let dir = scratch("save");
+        let c = ctx(Some(dir.clone()), true);
+        let mut e = Engine::default();
+        e.call("new", &json!({}), &c).unwrap();
+        batch(&mut e, &c, json!({"commands": [{"command": "circle", "params": {"center": [0, 0], "radius": 2}}]})).unwrap();
+        let r = e.call("save", &json!({"path": "a.svg"}), &c).unwrap().value;
+        assert!(r["note"].as_str().unwrap().contains("a copy") && dir.join("a.svg").exists(), "{r}");
+        assert!(e.docs.list[0].source.is_none() && e.docs.list[0].dirty() && e.docs.list[0].saves == 0);
+        let r = e.call("save", &json!({"path": "a.dxf"}), &c).unwrap().value;
+        assert_eq!(r["format"], "dxf", "{r}");
+        let d = &e.docs.list[0];
+        assert!(!d.dirty() && d.saves == 1 && d.source.as_deref() == Some(std::fs::canonicalize(dir.join("a.dxf")).unwrap().as_path()));
+        // no path: its own file (kept as OLD_ first); `format` changes the extension
+        e.call("save", &json!({}), &c).unwrap();
+        assert!(dir.join("OLD_a.dxf").exists() || std::fs::read_dir(&dir).unwrap().any(|f| f.unwrap().file_name().to_string_lossy().starts_with("OLD_")));
+        e.call("save", &json!({"format": "dwg"}), &c).unwrap();
+        assert!(dir.join("a.dwg").exists() && e.docs.list[0].format == "dwg" && e.docs.list[0].saves == 3);
+        for (args, says) in [
+            (json!({"path": "b.dxf", "layers_off": ["0"]}), "`layers_off` is for a pdf, svg or png"),
+            (json!({"path": "b.dwg", "binary": true}), "`binary` is for DXF only"),
+            (json!({"path": "b.pdf", "version": 2018}), "`version` is for a dwg or dxf save"),
+            (json!({"path": "b.docx"}), "CADCraft does not save `docx`"),
+            (json!({"path": "b"}), "has no drawing extension"),
+        ] {
+            let err = e.call("save", &args, &c).map(|_| ()).unwrap_err();
+            assert!(err.reason.contains(says), "{args}: {}", err.reason);
+        }
+        assert!(!dir.join("b.dxf").exists() && !dir.join("b.pdf").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every answer can say what the call did to the open drawings (`documents_touched`): opened (with its file), closed, saved,
+    /// changed, and the active drawing when it moved; a read, a copy written as a picture or a refused call touches nothing.
+    #[test]
+    fn documents_touched_says_what_a_call_did() {
+        let dir = scratch("touched");
+        let c = ctx(Some(dir.clone()), true);
+        let mut e = Engine::default();
+        let step = |e: &mut Engine, tool: &str, a: Value| -> (bool, Option<Value>) {
+            let (m, act) = (e.marks(), e.active_handle());
+            let r = e.call(tool, &a, &c);
+            (r.is_ok(), super::super::docs::touched(&m, &e.marks(), act.as_deref(), e.active_handle().as_deref()))
+        };
+        assert_eq!(step(&mut e, "new", json!({})), (true, Some(json!({"opened": [{"document": "doc-1", "path": null}], "active": "doc-1"}))));
+        assert_eq!(step(&mut e, "inspect", json!({})), (true, None));
+        let circle = json!({"command": "circle", "params": {"center": [0, 0], "radius": 1}});
+        assert_eq!(step(&mut e, "execute", circle.clone()), (true, Some(json!({"changed": ["doc-1"]}))));
+        assert_eq!(step(&mut e, "batch", json!({"commands": [circle, {"command": "nope"}]})), (false, None));
+        assert_eq!(step(&mut e, "render", json!({})), (true, None));
+        assert_eq!(step(&mut e, "save", json!({"path": "t.svg"})), (true, None));
+        let (ok, t) = step(&mut e, "save", json!({"path": "t.dxf"}));
+        let file = std::fs::canonicalize(dir.join("t.dxf")).unwrap().to_string_lossy().into_owned();
+        assert!(ok && t.as_ref().unwrap()["saved"] == json!([{"document": "doc-1", "path": file}]) && t.as_ref().unwrap().get("opened").is_none(), "{t:?}");
+        assert_eq!(step(&mut e, "execute", json!({"command": "undo"})), (true, Some(json!({"changed": ["doc-1"]}))));
+        // a second drawing opened from the file, then closed: the first is active again
+        let (ok, t) = step(&mut e, "open", json!({"path": "t.dxf"}));
+        assert!(ok && t == Some(json!({"opened": [{"document": "doc-2", "path": file}], "active": "doc-2"})), "{t:?}");
+        assert_eq!(step(&mut e, "close", json!({"document": "doc-2"})), (true, Some(json!({"closed": ["doc-2"], "active": "doc-1"}))));
+        assert_eq!(step(&mut e, "close", json!({})), (false, None), "unsaved changes: refused");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// open says what a save in the drawing's own format would drop (owner D2 A): nothing when nothing would be.
+    #[test]
+    fn open_says_what_a_save_would_drop() {
+        let dir = scratch("open");
+        let c = ctx(Some(dir.clone()), true);
+        let mut e = Engine::default();
+        e.call("new", &json!({}), &c).unwrap();
+        batch(&mut e, &c, json!({"commands": [{"command": "text", "params": {"at": [0, 0], "text": "A", "height": 2}}]})).unwrap();
+        e.call("save", &json!({"path": "k.dxf"}), &c).unwrap();
+        let r = e.call("open", &json!({"path": "k.dxf"}), &c).unwrap().value;
+        assert!(r.get("would_drop").is_none() && r.get("save_check").is_none(), "{r}");
+        assert!(r["next_step"].as_str().unwrap().contains("inspect"), "{r}");
+        // the check itself: a drawing whose texts a save would not keep names them
+        let d = &e.docs.list[1];
+        assert_eq!(save_check(d, &c).unwrap(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// inspect section find is the CAD viewer's Find (the search tool it replaces): query is required, hits are paged.
+    #[test]
+    fn inspect_find_finds_text() {
+        let (mut e, c) = engine();
+        batch(&mut e, &c, json!({"commands": [{"command": "text", "params": {"at": [0, 0], "text": "FIRE EXIT", "height": 2}}, {"command": "text", "params": {"at": [0, 9], "text": "Stair", "height": 2}}]})).unwrap();
+        let r = e.call("inspect", &json!({"section": "find", "query": "fire"}), &c).unwrap().value;
+        assert_eq!((r["section"].as_str(), r["hits"].as_array().map(Vec::len)), (Some("find"), Some(1)), "{r}");
+        let err = e.call("inspect", &json!({"section": "find"}), &c).map(|_| ()).unwrap_err();
+        assert!(err.reason.contains("`query` is required") && err.next_step.contains("section: \"find\""), "{}", err.text());
+        let err = e.call("inspect", &json!({"section": "nope"}), &c).map(|_| ()).unwrap_err();
+        assert!(err.next_step.contains("find") && err.next_step.contains("takeoff"), "{}", err.text());
     }
 }

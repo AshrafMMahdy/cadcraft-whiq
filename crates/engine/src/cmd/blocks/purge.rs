@@ -262,7 +262,53 @@ pub(in crate::cmd) fn candidates(d: &Drawing, kind: Kind) -> Vec<String> {
 
 fn matching(d: &Drawing, kind: Kind, names: &str) -> Vec<String> {
     let pats: Vec<&str> = names.split(',').map(str::trim).filter(|p| !p.is_empty()).take(1000).collect();
-    candidates(d, kind).into_iter().filter(|n| pats.iter().any(|p| wildcard(p, n))).collect()
+    let mut m: Vec<String> = candidates(d, kind).into_iter().filter(|n| pats.iter().any(|p| wildcard(p, n))).collect();
+    // WHIQ (item 29.9): a block named inside a block that stays is in use, as AutoCAD's PURGE leaves it (purge the outer block in
+    // the same pass, or first): purging it alone left the outer block's reference pointing at no block.
+    if matches!(kind, Kind::Blocks) {
+        loop {
+            let purged: HashSet<String> = m.iter().map(|n| n.to_ascii_uppercase()).collect();
+            let kept_refs: HashSet<String> = d
+                .blocks
+                .values()
+                .filter(|b| !purged.contains(&b.name.to_ascii_uppercase()))
+                .flat_map(|b| block_refs(b))
+                .map(|n| n.to_ascii_uppercase())
+                .collect();
+            let before = m.len();
+            m.retain(|n| !kept_refs.contains(&n.to_ascii_uppercase()));
+            if m.len() == before {
+                break;
+            }
+        }
+    }
+    m
+}
+
+/// The blocks a block's own objects name: references, dimension pictures and arrowheads, multileader blocks.
+fn block_refs(b: &cadcraft_doc::Block) -> Vec<String> {
+    let mut out = Vec::new();
+    for e in b.entities.iter() {
+        match &e.kind {
+            EntityKind::Insert(i) => out.push(i.block.clone()),
+            EntityKind::Dimension(dm) => {
+                out.extend(dm.block.clone());
+                out.extend(override_arrows(dm));
+            }
+            EntityKind::MLeader(m) => out.extend(m.block.as_ref().map(|b| b.block.clone())),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The first other block whose own objects name block `name` (any case), if any.
+pub(in crate::cmd) fn named_inside(d: &Drawing, name: &str) -> Option<String> {
+    d.blocks
+        .values()
+        .filter(|b| !b.name.eq_ignore_ascii_case(name))
+        .find(|b| block_refs(b).iter().any(|n| n.trim().eq_ignore_ascii_case(name)))
+        .map(|b| b.name.clone())
 }
 
 /// Run a command body directly: the purge records a single undo step.
@@ -278,6 +324,8 @@ fn purge_one(s: &mut Session, kind: Kind, name: &str) -> Result<bool> {
     let gone = match kind {
         Kind::Layers => return Ok(call(s, "layer.delete", &json!({ "name": n })).is_ok()),
         Kind::TextStyles => return Ok(call(s, "style.delete", &json!({ "name": n })).is_ok()),
+        // (a block still named inside another one is in use: the other is purged first, or it stays)
+        Kind::Blocks if named_inside(d, name).is_some() => false,
         Kind::Blocks => {
             let key = d.blocks.keys().find(|k| k.eq_ignore_ascii_case(name)).cloned();
             key.is_some_and(|k| d.blocks.remove(&k).is_some())
@@ -380,9 +428,21 @@ fn purge_kind(s: &mut Session, kind: Kind, names: &str, r: &mut Report) -> Resul
             }
         }
         _ => {
-            for n in matching(s.doc()?, kind, names) {
-                if purge_one(s, kind, &n)? {
-                    r.add(kind, &n);
+            // passes until one purges nothing: an outer block goes before the blocks named inside it (AutoCAD's nested purge)
+            let mut left = matching(s.doc()?, kind, names);
+            loop {
+                let n0 = left.len();
+                let mut kept = Vec::new();
+                for n in std::mem::take(&mut left) {
+                    if purge_one(s, kind, &n)? {
+                        r.add(kind, &n);
+                    } else {
+                        kept.push(n);
+                    }
+                }
+                left = kept;
+                if !matches!(kind, Kind::Blocks) || left.is_empty() || left.len() == n0 {
+                    break;
                 }
             }
         }

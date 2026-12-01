@@ -114,7 +114,7 @@ pub(super) fn deliver_file(cmd: &str, path: &str, bytes: &[u8], hook: Option<sup
 ///
 /// `blocks_as_boxes` in `p`: the commands that hand it to the writer (`plot` to PDF, `boxes_drawn`) have it
 /// validated like the tools do and counted; for any other command it is refused, because it would be
-/// counted but not drawn: the `export` tool takes it.
+/// counted but not drawn: the `save` tool takes it.
 pub(crate) fn picture_fits(s: &Session, cmd: &str, d: &Drawing, spaces: &[(Space, bool)], p: &Value, boxes_drawn: bool) -> Result<()> {
     let Some(rule) = &s.complete_pictures else { return Ok(()) };
     let given = p.get("blocks_as_boxes").is_some_and(|v| !v.is_null());
@@ -122,7 +122,7 @@ pub(crate) fn picture_fits(s: &Session, cmd: &str, d: &Drawing, spaces: &[(Space
         return Err(bad(
             cmd,
             format!(
-                "`{cmd}` does not draw blocks as boxes (it would count them as boxes but write the picture with their contents): no picture was made and no file was written. Call the `export` tool with path ending .pdf, .svg or .png and blocks_as_boxes: [block names] (or render_preview with the same arguments), and call again"
+                "`{cmd}` does not draw blocks as boxes (it would count them as boxes but write the picture with their contents): no picture was made and no file was written. Call the `save` tool with a path ending .pdf, .svg or .png and blocks_as_boxes: [block names] (or `render` with the same arguments), and call again"
             ),
         ));
     }
@@ -149,7 +149,7 @@ pub(crate) fn picture_fits(s: &Session, cmd: &str, d: &Drawing, spaces: &[(Space
             return Err(bad(
                 cmd,
                 format!(
-                    "the picture of {} needs {need} block pieces (every copy of a block and every object in it, nested blocks counted) and one picture draws at most {limit}: no picture was made and no file was written. Make it with the `export` tool instead (arguments: {{\"path\": \"<file>.pdf\" (or .svg / .png), \"space\": \"<layout or model>\", \"blocks_as_boxes\": [\"<block name>\"], \"layers_off\": [\"<layer>\"]}}; or `render_preview` with the same arguments to look at it): its answer lists which blocks to give in blocks_as_boxes and which layers to switch off so the picture is complete, then call it again with them",
+                    "the picture of {} needs {need} block pieces (every copy of a block and every object in it, nested blocks counted) and one picture draws at most {limit}: no picture was made and no file was written. Make it with the `save` tool instead (arguments: {{\"path\": \"<file>.pdf\" (or .svg / .png), \"space\": \"<layout or model>\", \"blocks_as_boxes\": [\"<block name>\"], \"layers_off\": [\"<layer>\"]}}; or `render` with the same arguments to look at it): its answer lists which blocks to give in blocks_as_boxes and which layers to switch off so the picture is complete, then call it again with them",
                     space.tab_name()
                 ),
             ));

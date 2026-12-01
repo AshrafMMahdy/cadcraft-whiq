@@ -20,7 +20,7 @@ pub(super) fn attedit_spec() -> CommandSpec {
     CommandSpec::new("attedit", "Single...", run)
         .menu(&["Modify", "Object", "Attribute", "Single..."])
         .alias(&["ate", "eattedit"])
-        .params("{handle, values: {TAG: value} (tags in any case)} → {changed, unknownTags?}")
+        .params("{handle | handles | block (every reference of that block, in model space and every layout, as selecting them all and setting the value in Properties), values: {TAG: value} (tags in any case)} → {changed, references?, unknownTags?}")
         .interactive(|_| Ok(Box::new(AtteditM::default())))
 }
 
@@ -61,20 +61,61 @@ pub(super) fn with_unknown_tags(s: &Session, h: Handle, values: &Map<String, Val
 }
 
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
-    let h = targets(s, p)?.first().copied().ok_or_else(|| bad("attedit", "`handle` is required"))?;
+    // WHIQ (item 29.9): `block` names every reference of a block (the MCP's set_attributes shorthand did this; the shorthands are
+    // gone, the command does it), and `handles` every reference given — one value set on several references, as AutoCAD's
+    // Properties palette sets it on a selection.
+    let block = str_param(p, "block");
+    if block.is_some() && (p.get("handle").is_some_and(|v| !v.is_null()) || p.get("handles").is_some_and(|v| !v.is_null())) {
+        return Err(bad("attedit", "give `block` (every reference of a block) or `handle` / `handles`, not both"));
+    }
+    let hs = match block {
+        Some(b) => {
+            let d = s.doc()?;
+            let hs: Vec<Handle> = d
+                .model
+                .iter()
+                .chain(d.layouts.iter().flat_map(|l| l.entities.iter()))
+                .filter(|e| matches!(&e.kind, EntityKind::Insert(i) if i.block.eq_ignore_ascii_case(b)))
+                .map(|e| e.handle)
+                .collect();
+            if hs.is_empty() {
+                return Err(bad("attedit", format!("no reference of block `{b}` in model space or a layout")));
+            }
+            hs
+        }
+        None => targets(s, p)?,
+    };
+    if hs.is_empty() {
+        return Err(bad("attedit", "`handle` is required"));
+    }
     let vals = p.get("values").and_then(Value::as_object).cloned().unwrap_or_default();
     let mut n = 0;
-    s.doc_mut()?.modify_entity(h, |e| {
-        if let EntityKind::Insert(i) = &mut e.kind {
-            for a in &mut i.attribs {
-                if let Some(v) = value_for(&vals, &a.tag) {
-                    set_value(&mut a.text, v);
-                    n += 1;
+    for h in &hs {
+        s.doc_mut()?.modify_entity(*h, |e| {
+            if let EntityKind::Insert(i) = &mut e.kind {
+                for a in &mut i.attribs {
+                    if let Some(v) = value_for(&vals, &a.tag) {
+                        set_value(&mut a.text, v);
+                        n += 1;
+                    }
                 }
             }
-        }
-    })?;
-    Ok(with_unknown_tags(s, h, &vals, json!({ "changed": n })))
+        })?;
+    }
+    if let [h] = hs.as_slice() {
+        return Ok(with_unknown_tags(s, *h, &vals, json!({ "changed": n })));
+    }
+    // several references: the tags none of them has
+    let d = s.doc()?;
+    let has = |tag: &str| {
+        hs.iter().any(|h| matches!(d.entity(*h).map(|e| &e.kind), Some(EntityKind::Insert(i)) if i.attribs.iter().any(|a| a.tag.eq_ignore_ascii_case(tag))))
+    };
+    let unknown: Vec<&String> = vals.keys().filter(|k| !has(k)).collect();
+    let mut r = json!({ "changed": n, "references": hs.len() });
+    if !unknown.is_empty() {
+        r["unknownTags"] = json!(unknown);
+    }
+    Ok(r)
 }
 
 /// A block name, tag or value specification: comma-separated wildcard patterns, any case. For

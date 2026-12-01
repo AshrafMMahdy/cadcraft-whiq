@@ -1,4 +1,4 @@
-//! WHIQ: `read_drawing` and `search_drawing` — what an agent reads from a DWG or DXF: the
+//! WHIQ: `inspect` (its sections, and `find`) — what an agent reads from a DWG or DXF: the
 //! summary (units, extents, layouts, layers, blocks, entity counts), every text and dimension
 //! value with its layer, space and position, the title blocks' attributes, entities, layers,
 //! blocks, layouts and xrefs. Lists are windowed (`limit`, `continue_from`), so a huge drawing is
@@ -755,7 +755,7 @@ pub fn summary(doc: &Doc, ctx: &Ctx) -> Result<Value, ToolError> {
         "styles": {"text": d.text_styles.len(), "dimension": d.dim_styles.len(), "linetypes": d.linetypes.len()},
         "read_notes": d.read_notes,
         "skipped_records": d.skipped_records,
-        "next_step": "read_drawing section text | dimensions | title_block | layers | blocks | layouts | entities for the details; render_preview to look at a space",
+        "next_step": "inspect section text | dimensions | title_block | layers | blocks | layouts | entities for the details; render to look at a space",
     }))
 }
 
@@ -829,7 +829,7 @@ pub fn layouts(d: &Drawing) -> Vec<Value> {
         .collect()
 }
 
-/// `search_drawing`: every text, attribute (tag or value), dimension text, block name, layer
+/// `inspect` section `find`: every text, attribute (tag or value), dimension text, block name, layer
 /// name and layout name that matches, with the entity, its layer, its space and position.
 pub fn search(
     d: &Drawing,

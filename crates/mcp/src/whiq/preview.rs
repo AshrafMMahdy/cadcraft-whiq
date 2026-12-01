@@ -1,4 +1,4 @@
-//! WHIQ: `render_preview`, the platform's Preview tab renderer: vector SVG of a space (model or a
+//! WHIQ: `render`, the platform's Preview tab renderer: vector SVG of a space (model or a
 //! layout, a layout viewport's model view), the whole extents or a window, in tiles for big
 //! drawings, with layers switched on or off; or a PNG to look at. Every primitive carries its
 //! layer (`<g data-layer>` runs, draw order kept), so a viewer can also hide layers itself.
@@ -93,7 +93,7 @@ pub fn target(d: &Drawing, a: &Value) -> Result<Target, ToolError> {
             ToolError::new(
                 code::INVALID_ARGUMENT,
                 "`viewport` must be a viewport handle (hex)",
-                "read_drawing section \"layouts\" lists each layout's viewports",
+                "inspect section \"layouts\" lists each layout's viewports",
             )
         })?;
         for l in &d.layouts {
@@ -118,7 +118,7 @@ pub fn target(d: &Drawing, a: &Value) -> Result<Target, ToolError> {
         return Err(ToolError::new(
             code::NOT_FOUND,
             format!("no layout viewport has the handle {}", h.hex()),
-            "read_drawing section \"layouts\" lists each layout's viewports",
+            "inspect section \"layouts\" lists each layout's viewports",
         ));
     }
     let asked = a.get("space").and_then(Value::as_str).unwrap_or("model").trim().to_string();
@@ -852,7 +852,7 @@ fn clamped_fields(note: &mut Value, census: &BlockCensus) {
             .collect::<Vec<_>>()
     );
     note["arrays_clamped_note"] = json!(format!(
-        "{} block array{} drawn short: a block array (MINSERT) is drawn with at most 10,000 columns and 10,000 rows and the rest of its copies are not in this picture (arrays_clamped lists them; a DWG or DXF file's array of more than 10,000 columns or rows is already read with 10,000, and read_drawing's read_notes say so). No way to draw more of such an array exists today",
+        "{} block array{} drawn short: a block array (MINSERT) is drawn with at most 10,000 columns and 10,000 rows and the rest of its copies are not in this picture (arrays_clamped lists them; a DWG or DXF file's array of more than 10,000 columns or rows is already read with 10,000, and inspect's read_notes say so). No way to draw more of such an array exists today",
         census.clamped.len(),
         if census.clamped.len() == 1 { " is" } else { "s are" }
     ));
@@ -868,7 +868,7 @@ pub fn mismatch_error(cap: usize, counted: Option<u64>, built: u64, what: &str) 
         format!(
             "this {what} still came out over the {cap} block-piece limit (the build reached {built}) although the count made before drawing said it {said}, so the count may be wrong for this drawing: no picture was made and no file was written"
         ),
-        "switch off more layers (layers_off / only_layers) and / or draw more blocks as boxes (blocks_as_boxes: [the names of the blocks with the most references]; read_drawing section \"blocks\" lists the block names) and call again",
+        "switch off more layers (layers_off / only_layers) and / or draw more blocks as boxes (blocks_as_boxes: [the names of the blocks with the most references]; inspect section \"blocks\" lists the block names) and call again",
     )
     .with("blocks_expanded_limit", json!(cap))
     .with("blocks_expanded_counted", counted.map_or(Value::Null, count_value))
@@ -1055,20 +1055,20 @@ fn ways(cap: usize, total: u64, kind: Through, census: &BlockCensus, already: &s
         };
         match kind {
             Through::Model => ways.push(format!(
-                "draw it in windows: only objects whose extent reaches the window are expanded and the limit is per picture, so a window (or tile) that needs {cap} or fewer is drawn whole. No single object needs more than {cap}, and {how_many}: render_preview with tiles {{cols, rows}} and output writes every tile that fits to its own file (each tile's answer says its own blocks_expanded_total; a tile over the limit is refused on its own), or export svg / png with window [[x0, y0], [x1, y1]] once per region"
+                "draw it in windows: only objects whose extent reaches the window are expanded and the limit is per picture, so a window (or tile) that needs {cap} or fewer is drawn whole. No single object needs more than {cap}, and {how_many}: render with tiles {{cols, rows}} and output writes every tile that fits to its own file (each tile's answer says its own blocks_expanded_total; a tile over the limit is refused on its own), or save as .svg / .png with window [[x0, y0], [x1, y1]] once per region"
             )),
             Through::Layout => ways.push(format!(
-                "a layout is built whole, so a window does not reduce it. Draw the model space its viewports show instead: render_preview with viewport: <handle> (read_drawing section \"layouts\" lists them) and tiles or a window, one picture per tile; each needs {cap} or fewer to be whole. The layout needs {} in one picture",
+                "a layout is built whole, so a window does not reduce it. Draw the model space its viewports show instead: render with viewport: <handle> (inspect section \"layouts\" lists them) and tiles or a window, one picture per tile; each needs {cap} or fewer to be whole. The layout needs {} in one picture",
                 count_text(total)
             )),
             Through::Pdf => ways.push(format!(
-                "a PDF sheet is one picture of the whole space and its window only places the drawing on the page, it does not leave out the block references outside it. For the regions of the drawing write SVG or PNG: export svg / png with window [[x0, y0], [x1, y1]] per region, or render_preview with tiles and output. {how_many}; the sheet needs {} in one picture and {cap} is the most a picture draws",
+                "a PDF sheet is one picture of the whole space and its window only places the drawing on the page, it does not leave out the block references outside it. For the regions of the drawing write SVG or PNG: save as .svg / .png with window [[x0, y0], [x1, y1]] per region, or render with tiles and output. {how_many}; the sheet needs {} in one picture and {cap} is the most a picture draws",
                 count_text(total)
             )),
         }
     }
     ways.push(
-        "reading is not affected by the limit: read_drawing (entities with expand_blocks, takeoff, text, dimensions), search_drawing, measuring and the extents do not make a picture, so everything in the drawing can still be read, searched and measured".to_string(),
+        "reading is not affected by the limit: inspect (entities with expand_blocks, takeoff, text, dimensions, find), measuring and the extents do not make a picture, so everything in the drawing can still be read, searched and measured".to_string(),
     );
     let fits_somewhere = census.layers_off.iter().any(|l| l.total_if_off.is_some_and(|t| fits_one(t, cap)))
         || (!census.heaviest.is_empty() && fits_one(census.total_if_listed_boxed, cap))
@@ -1113,7 +1113,7 @@ pub fn pdf_refusal(blocks: &[cadcraft_io::SheetBlocks], boxed: &[String], budget
         return ToolError::new(
             code::INTERNAL,
             "a PDF was refused although no sheet is over the limit",
-            "retry the export; report this if it repeats",
+            "retry the save; report this if it repeats",
         );
     };
     let list = over.iter().map(|b| format!("sheet {} ({}) needs {}", b.number, b.sheet, count_text(b.total))).collect::<Vec<_>>().join("; ");
@@ -1132,7 +1132,7 @@ pub fn pdf_refusal(blocks: &[cadcraft_io::SheetBlocks], boxed: &[String], budget
         return ToolError::new(
             code::INTERNAL,
             "a PDF was refused although no sheet is over the limit",
-            "retry the export; report this if it repeats",
+            "retry the save; report this if it repeats",
         );
     };
     let blocks_max = over.iter().map(|b| b.census.heaviest.len()).max().unwrap_or(0);
@@ -1217,7 +1217,7 @@ pub fn boxed_blocks(d: &Drawing, a: &Value) -> Result<Vec<String>, ToolError> {
         ToolError::new(
             code::INVALID_ARGUMENT,
             format!("{e}; nothing was drawn and no file was written"),
-            "give blocks_as_boxes as a list of block names, e.g. blocks_as_boxes: [\"Tree\", \"Chair\"] (read_drawing section \"blocks\" lists the names), and call again",
+            "give blocks_as_boxes as a list of block names, e.g. blocks_as_boxes: [\"Tree\", \"Chair\"] (inspect section \"blocks\" lists the names), and call again",
         )
     })?;
     let mut unknown: Vec<String> = Vec::new();
@@ -1233,13 +1233,13 @@ pub fn boxed_blocks(d: &Drawing, a: &Value) -> Result<Vec<String>, ToolError> {
         return Err(ToolError::new(
             code::NOT_FOUND,
             format!("{}; nothing was drawn and no file was written", cadcraft_engine::doc::unknown_blocks_message(d, &unknown)),
-            "read_drawing section \"blocks\" lists every block name (anonymous: true for the ones the program names itself; `closest` gives the nearest names): call again with blocks_as_boxes names taken from that list, in any case",
+            "inspect section \"blocks\" lists every block name (anonymous: true for the ones the program names itself; `closest` gives the nearest names): call again with blocks_as_boxes names taken from that list, in any case",
         )
         .with("unknown_blocks", json!(unknown))
         .with("closest", Value::Object(closest)));
     }
     cadcraft_engine::doc::checked_boxed_names(d, a.get("blocks_as_boxes"))
-        .map_err(|e| ToolError::new(code::NOT_FOUND, e, "call again with names from read_drawing section \"blocks\""))
+        .map_err(|e| ToolError::new(code::NOT_FOUND, e, "call again with names from inspect section \"blocks\""))
 }
 
 /// The answer budget of a call: the answer rule's 131,072 characters less 4,096 for the fields around (WHIQ item 26, rule 2: there is
@@ -1279,7 +1279,7 @@ pub fn prepare<'a>(d: &'a Drawing, a: &Value, ctx: &Ctx) -> Result<Prepared<'a>,
         None
     } else {
         Some(std::sync::Arc::new(BoxBlocks::new(dd, &boxed_names).map_err(|e| {
-            ToolError::new(code::NOT_FOUND, e, "read_drawing section \"blocks\" lists the block names: call again with names taken from it")
+            ToolError::new(code::NOT_FOUND, e, "inspect section \"blocks\" lists the block names: call again with names taken from it")
         })?))
     };
     let layer_states = dd.layers.iter().map(|l| (l.name.clone(), l.on && !l.frozen)).collect();

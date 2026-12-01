@@ -53,7 +53,7 @@ pub fn unknown_blocks_message(d: &Drawing, unknown: &[String]) -> String {
         })
         .collect();
     format!(
-        "`blocks_as_boxes` names {} that {} not a block of this drawing: {}; the read_drawing tool, section \"blocks\", lists every block name: call again with names taken from that list (any case)",
+        "`blocks_as_boxes` names {} that {} not a block of this drawing: {}; the inspect tool, section \"blocks\", lists every block name: call again with names taken from that list (any case)",
         if list.len() == 1 { "a name" } else { "names" },
         if list.len() == 1 { "is" } else { "are" },
         parts.join("; ")

@@ -1,4 +1,4 @@
-//! WHIQ: quantity take-off (`read_drawing` section `takeoff`) and the drawing's scale hints.
+//! WHIQ: quantity take-off (`inspect` section `takeoff`) and the drawing's scale hints.
 //!
 //! Per layer and in total, in DRAWING UNITS (never converted): open lengths, closed perimeters
 //! and areas (by DXF type; HATCH areas and perimeters listed but left out of each `total`, as a

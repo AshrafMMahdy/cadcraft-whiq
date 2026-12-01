@@ -73,6 +73,9 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{type?: all|blocks|dimstyles|groups|layers|linetypes|mleaderstyles|tablestyles|textstyles|zerolength|emptytext (default all: every named type), names?: \"A*,B\" (default *)} → purged")
             .interactive(|_| Ok(Box::new(purge::PurgeM::default()))),
         CommandSpec::new("blocks.list", "List Blocks", run_list).enabled(has_doc).noundo(),
+        CommandSpec::new("blocks.delete", "Delete Block", run_delete)
+            .params("{name} → {erased, purged}: the block's references in model space and every layout erased, then the block purged — as erasing them and PURGE do; refused with nothing done while a reference is on a locked layer or the block is still used (inside another block, by a dimension or a dimension style)")
+            .enabled(has_doc),
         battman::battman_spec(),
         attribs::attdisp_spec(),
         attribs::attsync_spec(),
@@ -423,6 +426,46 @@ fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
         json!({"name": b.name, "entities": b.entities.len(), "base": [b.base.x, b.base.y], "description": b.description, "dynamic": dynamic})
     };
     Ok(json!({ "blocks": d.blocks.values().filter(|b| !b.anonymous).map(|b| block(b)).collect::<Vec<_>>() }))
+}
+
+/// blocks.delete: a block with its references (WHIQ item 29.9: the MCP's `block` shorthand with action delete did this; the
+/// shorthands are gone, the command does it). Erasing the references and purging the block is AutoCAD's way; one command does both,
+/// in every space, as one undo step.
+fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
+    let name = str_param(p, "name").ok_or_else(|| bad("blocks.delete", "`name` is required"))?.trim().to_string();
+    let d = s.doc()?;
+    let Some(block) = d.blocks.values().find(|b| b.name.eq_ignore_ascii_case(&name)).map(|b| b.name.clone()) else {
+        return Err(bad("blocks.delete", format!("no block `{name}` (blocks.list names them)")));
+    };
+    let refs: Vec<_> = d
+        .model
+        .iter()
+        .chain(d.layouts.iter().flat_map(|l| l.entities.iter()))
+        .filter(|e| matches!(&e.kind, EntityKind::Insert(i) if i.block.eq_ignore_ascii_case(&block)))
+        .collect();
+    let mut locked: Vec<String> =
+        refs.iter().filter(|e| d.layer(&e.common.layer).is_some_and(|l| l.locked)).map(|e| e.common.layer.clone()).collect();
+    locked.sort();
+    locked.dedup();
+    if !locked.is_empty() {
+        return Err(bad("blocks.delete", format!("references of `{block}` are on locked layers ({}): unlock them first (layer.set {{name, locked: false}})", locked.join(", "))));
+    }
+    let hs: Vec<Handle> = refs.iter().map(|e| e.handle).collect();
+    let d = s.doc_mut()?;
+    let erased = hs.iter().filter(|h| d.remove_entity(**h).is_some()).count();
+    // the session puts back what a failed command did: the references stay
+    if let Some(outer) = purge::named_inside(d, &block) {
+        return Err(bad("blocks.delete", format!("`{block}` is still used inside block `{outer}`: delete `{outer}` first, or take `{block}` out of it (PURGE leaves a block in use)")));
+    }
+    if purge::used_blocks(d).contains(&block.to_ascii_uppercase()) {
+        return Err(bad("blocks.delete", format!("`{block}` is still used by a dimension or a dimension style: remove that use first (PURGE leaves a block in use)")));
+    }
+    let key = d.blocks.keys().find(|k| k.eq_ignore_ascii_case(&block)).cloned();
+    if !key.is_some_and(|k| d.blocks.remove(&k).is_some()) {
+        return Err(bad("blocks.delete", format!("`{block}` could not be purged")));
+    }
+    s.set_selection(Vec::new());
+    Ok(json!({ "erased": erased, "purged": [block] }))
 }
 
 /// A dynamic block's parameters and actions as read from the file (null for a block that has

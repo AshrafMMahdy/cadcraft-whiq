@@ -148,38 +148,23 @@ const TOOL_ALIASES: &[(&str, &str)] = &[
     ("job", "job_status"),
     ("getjob", "job_status"),
     ("jobresult", "job_status"),
-    ("jobs", "list_jobs"),
     ("stop", "cancel"),
-    ("open", "open_drawing"),
-    ("openfile", "open_drawing"),
-    ("load", "open_drawing"),
-    ("opendwg", "open_drawing"),
-    ("opendxf", "open_drawing"),
-    ("new", "new_drawing"),
-    ("save", "save_drawing"),
-    ("saveas", "save_drawing"),
-    ("close", "close_drawing"),
-    ("read", "read_drawing"),
-    ("inspect", "read_drawing"),
-    ("inspectdrawing", "read_drawing"),
-    ("summary", "read_drawing"),
-    ("readtext", "read_drawing"),
-    ("render", "render_preview"),
-    ("preview", "render_preview"),
-    ("rendersvg", "render_preview"),
-    ("renderpng", "render_preview"),
-    ("svg", "render_preview"),
-    ("exportpdf", "export"),
-    ("exportsvg", "export"),
-    ("exportdxf", "export"),
-    ("convert", "export"),
-    ("pdf", "export"),
-    ("plot", "export"),
-    ("batch", "edit"),
-    ("execute", "edit"),
-    ("command", "edit"),
-    ("run", "edit"),
-    ("roundtrip", "roundtrip_check"),
+    ("openfile", "open"),
+    ("load", "open"),
+    ("opendwg", "open"),
+    ("opendxf", "open"),
+    ("saveas", "save"),
+    ("savefile", "save"),
+    ("read", "inspect"),
+    ("summary", "inspect"),
+    ("readtext", "inspect"),
+    ("preview", "render"),
+    ("rendersvg", "render"),
+    ("renderpng", "render"),
+    ("svg", "render"),
+    ("command", "execute"),
+    ("run", "execute"),
+    ("runcommand", "execute"),
 ];
 
 /// The tool `name` means: exact, then case/spelling-insensitive, then an alias.
@@ -201,7 +186,8 @@ const ARG_SYNONYMS: &[(&str, &[&str])] = &[
     ("document", &["doc", "handle", "documentid", "docid"]),
     ("section", &["what", "part", "view", "kind"]),
     ("space", &["layout", "layoutname", "sheet", "tab"]),
-    ("ops", &["operations", "commands", "steps", "edits", "actions"]),
+    ("command", &["id", "commandid", "name", "cmd"]),
+    ("params", &["parameters", "args", "arguments", "options"]),
     ("job_id", &["id", "job", "jobid"]),
     ("continue_from", &["offset", "skip", "start", "cursor"]),
     ("contains", &["search", "query", "filter", "q", "text"]),
@@ -478,7 +464,7 @@ pub fn trim_result(v: Value, max: usize) -> Value {
             o.insert(key.clone(), Value::Array(items.into_iter().take(kept).collect()));
             o.insert("truncated".into(), json!(true));
             o.insert("returned".into(), json!(kept));
-            // (item 26, fault I1: a page that names its own offset — read_drawing, search_drawing, list_commands — keeps its total and
+            // (item 26, fault I1: a page that names its own offset — inspect, its find, list_commands — keeps its total and
             // continues right after the items kept; it kept the page's own continue_from, so the rest of the page was skipped, and
             // its total became the page's length)
             match o.get("offset").and_then(Value::as_u64) {
@@ -539,13 +525,17 @@ mod tests {
 
     #[test]
     fn names_match_in_any_spelling() {
-        let known: Vec<String> = ["read_drawing", "server_status", "render_preview"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(normalize_tool_name("readDrawing", &known).as_deref(), Some("read_drawing"));
-        assert_eq!(normalize_tool_name("READ-DRAWING", &known).as_deref(), Some("read_drawing"));
+        let known: Vec<String> = ["inspect", "server_status", "render", "execute"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(normalize_tool_name("Inspect", &known).as_deref(), Some("inspect"));
         assert_eq!(normalize_tool_name("status", &known).as_deref(), Some("server_status"));
-        assert_eq!(normalize_tool_name("preview", &known).as_deref(), Some("render_preview"));
+        assert_eq!(normalize_tool_name("preview", &known).as_deref(), Some("render"));
+        assert_eq!(normalize_tool_name("run", &known).as_deref(), Some("execute"));
+        // (item 29.9: no old name is kept — a removed tool is unknown, owner 2026-11-14)
+        for old in ["read_drawing", "render_preview", "edit", "export", "list_jobs", "roundtrip_check"] {
+            assert_eq!(normalize_tool_name(old, &known), None, "{old}");
+        }
         assert_eq!(normalize_tool_name("nope", &known), None);
-        assert_eq!(closest("reed_drawing", known.iter().map(String::as_str), 1), vec!["read_drawing".to_string()]);
+        assert_eq!(closest("inspekt", known.iter().map(String::as_str), 1), vec!["inspect".to_string()]);
     }
 
     #[test]

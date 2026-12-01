@@ -1,5 +1,7 @@
 # The block-expansion limit (`MAX_BLOCK_EXPANSION` = 2,000,000)
 
+> Tool names here are those of item 26. Since item 29.9: `render_preview` is `render`, `export` to svg / png / pdf is `save` (a copy), `read_drawing` is `inspect`, and the picture limit is said once in the server's instructions.
+
 Written on branch `4l13-round2b` (from `whiq` at 08af9f2). Part A of the round: what the limit is for, what the
 agent sees, what can be counted up front, the options, a recommendation, and what was built now (A4). The limit's
 value is unchanged. **Since 2026-11-11 (section 11) the picture tools no longer make a picture that passes the limit:
