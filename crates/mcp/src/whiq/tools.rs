@@ -68,11 +68,11 @@ pub fn definitions() -> Vec<Value> {
         json!({"name": "execute", "description": "Run one CADCraft command by id with its params — every menu and command-line action of AutoCAD the engine has is a command (list_commands names them and says their params). E.g. {command: \"line\", params: {points: [[0,0],[10,0]]}}, circle {center, radius}, pline {points, closed}, text {at, text, height}, mtext, hatch, dimlinear, insert {name, at, attribs}, move / copy / rotate / scale / mirror {handles, …}, erase {handles}, textedit {handle, text}, properties.set {handles, layer, color, …}, layer.new / layer.set / layer.delete / layer.current {name, …}, rename {table: layer|block|…, from, to}, block {name, base, handles}, attedit {handle | handles | block, values: {TAG: value}}, blocks.delete {name} (its references too), purge, layout.set {name} (the space the next commands draw in), undo. Or {text}: one line typed at the command line (a command's prompts answered in turn; several lines run as a script). A command that fails leaves nothing of itself. Opening, creating, saving and closing a drawing are the tools open, new, save and close.",
             "inputSchema": {"type": "object", "properties": {"document": doc, "command": {"type": "string", "description": "The command's id (list_commands)"}, "params": {"type": "object", "description": "The command's parameters"},
                 "text": {"type": "string", "description": "A command line instead of command and params"}}},
-            "annotations": rw}),
+            "annotations": rw, "_meta": {"whiq/files": {"read": [], "opens": false, "commands": file_reading_commands()}}}),
         json!({"name": "batch", "description": "Run many commands in one call, in order: commands = [{command, params} or {text}, …], each as execute takes it. All or nothing: when one fails, nothing of the call is kept and the answer names it (failed_at); keepGoing: true keeps the ones that worked and reports each failure (a failed one is never kept in part). A stop (cancel) undoes the whole call. Returns each result.",
             "inputSchema": {"type": "object", "properties": {"document": doc, "commands": {"type": "array", "items": {"type": "object"}, "description": "The commands, in order: {command, params} or {text}"},
                 "keepGoing": {"type": "boolean", "description": "Keep the commands that worked when one fails (default false: all or nothing)"}}, "required": ["commands"]},
-            "annotations": rw}),
+            "annotations": rw, "_meta": {"whiq/files": {"read": [], "opens": false, "commands": file_reading_commands()}}}),
         json!({"name": "new", "description": "Start a new empty drawing (imperial, or metric: true) and make it active. Answers its `document` handle.",
             "inputSchema": {"type": "object", "properties": {"metric": {"type": "boolean"}}}, "annotations": rw, "_meta": {"whiq/files": {"read": [], "opens": true}}}),
         json!({"name": "open", "description": "Open a DWG (R13 to 2018+, i.e. AC1012–AC1032) or DXF (R12 to 2018, ASCII or binary) drawing and make it active. Answers its `document` handle and a short summary; inspect gives the details. A big file opens as a job (job_status). The drawing is also checked for what a save in its own format would drop (`would_drop`: said only when something would; `save_check` when the check could not be made).",
@@ -154,8 +154,31 @@ arrays_clamped when one was drawn short.";
 /// $INSUNITS as short unit names (the take-off's `unit`).
 // (item 26, fault I3: codes 21–24, the US survey units, were labelled "unitless" / "not set" while the summary named them)
 const UNIT_SHORT: &[&str] = &[
-    "unitless", "in", "ft", "mi", "mm", "cm", "m", "km", "µin", "mil", "yd", "Å", "nm", "µm", "dm", "dam", "hm", "Gm", "AU", "ly", "pc",
-    "US survey ft", "US survey in", "US survey yd", "US survey mi",
+    "unitless",
+    "in",
+    "ft",
+    "mi",
+    "mm",
+    "cm",
+    "m",
+    "km",
+    "µin",
+    "mil",
+    "yd",
+    "Å",
+    "nm",
+    "µm",
+    "dm",
+    "dam",
+    "hm",
+    "Gm",
+    "AU",
+    "ly",
+    "pc",
+    "US survey ft",
+    "US survey in",
+    "US survey yd",
+    "US survey mi",
 ];
 
 /// The worker's side: the drawings and the tools that use them.
@@ -246,9 +269,17 @@ impl Engine {
     }
 
     pub fn call(&mut self, name: &str, a: &Value, ctx: &Ctx) -> Result<Reply, ToolError> {
+        // Every file the engine opens on a path it was given (a command line, a script, AutoLISP, an xref or a data link stored in a
+        // drawing) is inside the roots, as the tools' own paths are (WHIQ item 29.9).
+        let roots = ctx.roots().clone();
+        let _files = cadcraft_engine::file_guard::scope(std::rc::Rc::new(move |p: &Path, access: cadcraft_engine::file_guard::Access| {
+            let access = if access == cadcraft_engine::file_guard::Access::Write { Access::Write } else { Access::Read };
+            roots.resolve(&p.to_string_lossy(), access).map_err(|e| e.reason)
+        }));
         match name {
             "open" => {
                 let path = need(a, "path", "{path: \"plan.dwg\"}")?;
+                let (count, active) = (self.docs.list.len(), self.docs.active.clone());
                 let i = self.open_path(path, ctx)?;
                 let d = &self.docs.list[i];
                 let dr = d.drawing()?;
@@ -267,7 +298,14 @@ impl Engine {
                         v["would_drop"] = problems;
                         v["next_step"] = json!("a save would drop what would_drop lists: tell the user before editing, or keep the original file");
                     }
-                    Err(e) if e.code == code::CANCELLED => return Err(e),
+                    Err(e) if e.code == code::CANCELLED => {
+                        // a stopped open keeps nothing it started: the drawing it opened is closed again (item 29.9, blind review)
+                        if self.docs.list.len() > count {
+                            self.docs.remove(i);
+                            self.docs.active = active;
+                        }
+                        return Err(e);
+                    }
                     Err(e) => v["save_check"] = json!(format!("what a save would drop could not be checked: {}", e.reason)),
                 }
                 Ok(Reply::json(v))
@@ -729,7 +767,8 @@ impl Engine {
                         Ok(page) => {
                             let mut v = json!({"paper": page.paper, "landscape": page.landscape});
                             if !paper_given && matches!(space, Space::Model) {
-                                v["paper_default_used"] = json!("model space without `paper`: Letter (ANSI A) landscape, or A4 landscape for a drawing in millimetres");
+                                v["paper_default_used"] =
+                                    json!("model space without `paper`: Letter (ANSI A) landscape, or A4 landscape for a drawing in millimetres");
                             }
                             v
                         }
@@ -754,7 +793,8 @@ impl Engine {
                 ctx.check()?;
                 let p = ctx.resolve(&file.to_string_lossy(), Access::Write)?;
                 let kept = write_file(&p, &plotted.bytes, policy)?;
-                let mut e = merged(saved_entry(ctx.roots(), &p, plotted.bytes.len(), "pdf", kept.as_ref()), Some(preview::pdf_blocks_note(&plotted.blocks)));
+                let mut e =
+                    merged(saved_entry(ctx.roots(), &p, plotted.bytes.len(), "pdf", kept.as_ref()), Some(preview::pdf_blocks_note(&plotted.blocks)));
                 if let (Some(e), Some(s)) = (e.as_object_mut(), sheet_said.as_object()) {
                     e.extend(s.clone());
                 }
@@ -864,8 +904,20 @@ impl Engine {
             }
             "" | "dwg" | "dxf" | "dwt" => {
                 // (a drawing file is the whole drawing: what only a picture or PDF reads is refused, not passed over — item 26 rule 1)
-                const PICTURE_ONLY: &[&str] =
-                    &["space", "window", "layers_off", "layers_on", "only_layers", "paper", "landscape", "scale", "fit", "lineweights", "width", "height"];
+                const PICTURE_ONLY: &[&str] = &[
+                    "space",
+                    "window",
+                    "layers_off",
+                    "layers_on",
+                    "only_layers",
+                    "paper",
+                    "landscape",
+                    "scale",
+                    "fit",
+                    "lineweights",
+                    "width",
+                    "height",
+                ];
                 if let Some(k) = PICTURE_ONLY.iter().find(|k| given(k)) {
                     return Err(ToolError::new(
                         code::INVALID_ARGUMENT,
@@ -910,13 +962,21 @@ impl Engine {
         }
         // (item 26, C42: binary is DXF's; with DWG it was ignored without a word)
         if flag(a, "binary") == Some(true) && ext != "dxf" {
-            return Err(ToolError::new(code::INVALID_ARGUMENT, format!("`binary` is for DXF only; this save is {ext}"), "leave binary out, or save as .dxf"));
+            return Err(ToolError::new(
+                code::INVALID_ARGUMENT,
+                format!("`binary` is for DXF only; this save is {ext}"),
+                "leave binary out, or save as .dxf",
+            ));
         }
         // a version the writer has not is refused before any file is touched or the drawing stamped
         if let Some(t) = a.get("version").filter(|v| !v.is_null()).map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
             && cadcraft_io::Version::parse(&t).is_none()
         {
-            return Err(ToolError::new(code::INVALID_ARGUMENT, format!("unknown version `{t}`"), "use 2000, 2004, 2007, 2010, 2013 or 2018; nothing was written"));
+            return Err(ToolError::new(
+                code::INVALID_ARGUMENT,
+                format!("unknown version `{t}`"),
+                "use 2000, 2004, 2007, 2010, 2013 or 2018; nothing was written",
+            ));
         }
         let p = ctx.resolve(&path, Access::Write)?;
         let mut kept = None;
@@ -990,22 +1050,38 @@ fn save_check(doc: &Doc, ctx: &Ctx) -> Result<Option<Value>, ToolError> {
     // before the comparison: at no point are the open drawing, the written file, the copy
     // read back and their texts all held at once (C3: a 1.5-million-entity DXF went past
     // 6.9 GB this way).
-    ctx.stage("checking what a save would drop", 0);
+    // four steps: read the drawing's model, write it, read the copy back, read the copy's model
+    ctx.stage("checking what a save would drop", 4);
     let before = Modelled::of(d, ctx)?;
+    ctx.step(1);
+    // Test hook: a stop that arrives during the check.
+    #[cfg(test)]
+    if STOP_IN_SAVE_CHECK.with(std::cell::Cell::get) {
+        ctx.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     // the version a save without one writes (a DWG at least 2004)
     let version = Some(cadcraft_io::written_version(d, fmt == "dwg", None));
     let bytes = cadcraft_io::write_with(d, &name, &cadcraft_io::SaveOptions { version, binary: false })
         .map_err(|e| ToolError::new(code::FAILED, e.to_string(), "the drawing is open; a save in the other format may work"))?;
     let written = bytes.len();
+    ctx.step(1);
     ctx.check()?;
-    let back = cadcraft_io::read_limited(&bytes, &name, limits_for(written, ctx.settings.max_memory_bytes))
-        .map_err(|e| ToolError::new(code::FAILED, format!("the written {fmt} does not read back: {e}"), "the drawing is open; save it in the other format"))?;
+    let back = cadcraft_io::read_limited(&bytes, &name, limits_for(written, ctx.settings.max_memory_bytes)).map_err(|e| {
+        ToolError::new(code::FAILED, format!("the written {fmt} does not read back: {e}"), "the drawing is open; save it in the other format")
+    })?;
     drop(bytes);
+    ctx.step(1);
     ctx.check()?;
     let after = Modelled::of(&back, ctx)?;
     drop(back);
+    ctx.step(1);
     let problems = before.problems(&after);
     Ok((!problems.is_empty()).then(|| json!(problems)))
+}
+
+#[cfg(test)]
+thread_local! {
+    static STOP_IN_SAVE_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// What a save check compares of a drawing: entities per space and type, layer, block and
@@ -1163,12 +1239,59 @@ fn with_written(e: ToolError, written: &[Value]) -> ToolError {
 const REFUSED: &[&str] =
     &["open", "new", "qnew", "close", "closeall", "quit", "exit", "qsave", "save", "saveas", "document.switch", "recover", "partialopen"];
 
+/// The commands that read a file their params name, with those params (`_meta["whiq/files"].commands` of execute and batch: the
+/// platform stages each such file where this server may read it — item 29.9, blind review: `xattach {path}` was never staged).
+/// Taken from each command's parameter docs, under its id and its aliases; a command that writes files, or does what the tools
+/// do, is not one.
+fn file_reading_commands() -> Value {
+    const KEYS: &[&str] = &["path", "file", "filename", "patternFile"];
+    // A parameter named in the docs before the answer (`→`): not a type word (`file?: path`), a quoted value (`"path"`) or a
+    // drawing object (`path (handle)`).
+    let names = |doc: &str| -> Vec<&'static str> {
+        let doc = doc.split('→').next().unwrap_or_default();
+        KEYS.iter()
+            .copied()
+            .filter(|k| {
+                doc.match_indices(k).any(|(i, _)| {
+                    let (head, tail) = (&doc[..i], &doc[i + k.len()..]);
+                    let word = head.chars().next_back().is_none_or(|c| !c.is_alphanumeric() && c != '_' && c != '"')
+                        && tail.chars().next().is_none_or(|c| !c.is_alphanumeric() && c != '_' && c != '"');
+                    word && !head.ends_with(": ") && !tail.starts_with(" (handle)")
+                })
+            })
+            .collect()
+    };
+    let mut m = Map::new();
+    for c in cadcraft_engine::command_specs() {
+        if REFUSED.contains(&c.id) || writes_files(c.id) {
+            continue;
+        }
+        let keys = names(c.params);
+        if keys.is_empty() {
+            continue;
+        }
+        for id in std::iter::once(c.id).chain(c.aliases.iter().copied()) {
+            m.insert(id.to_string(), json!(keys));
+        }
+    }
+    Value::Object(m)
+}
+
+/// [`Session::command_gate`] while a caller's commands run: the commands of [`REFUSED`], however they are reached.
+fn refused_here(id: &str) -> Option<String> {
+    REFUSED
+        .contains(&id.to_ascii_lowercase().as_str())
+        .then(|| format!("`{id}` is not run as a command here: use the tools open, new, save and close"))
+}
+
 /// Argument names that hold file paths, and the commands whose paths are written.
 const PATH_KEYS: &[&str] = &["path", "file", "filename", "output", "dir", "folder"];
 fn writes_files(cmd: &str) -> bool {
     let c = cmd.to_ascii_lowercase();
     [
         "wblock",
+        "dataextraction",
+        "eattext",
         "plot",
         "publish",
         "export",
@@ -1196,7 +1319,9 @@ fn writes_files(cmd: &str) -> bool {
 
 /// Paths in a command's parameters, resolved inside the roots (absolute afterwards).
 fn confine_paths(cmd: &str, params: &mut Value, ctx: &Ctx) -> Result<(), ToolError> {
-    let access = if writes_files(cmd) { Access::Write } else { Access::Read };
+    // (a command that loads and saves, STYLESMANAGER: its save writes the path)
+    let saves = params.get("action").and_then(Value::as_str).is_some_and(|a| a.eq_ignore_ascii_case("save") || a.eq_ignore_ascii_case("export"));
+    let access = if writes_files(cmd) || saves { Access::Write } else { Access::Read };
     if let Some(o) = params.as_object_mut() {
         for (k, v) in o.iter_mut() {
             if PATH_KEYS.contains(&k.to_ascii_lowercase().as_str())
@@ -1230,7 +1355,11 @@ fn step_of(op: &Value) -> Result<Step, ToolError> {
     // (item 26 blind review, rule 1: a command's own fields are checked as the tool's arguments are)
     for k in ["command", "text"] {
         if let Some(v) = o.get(k).filter(|v| !v.is_null() && !v.is_string()) {
-            return Err(ToolError::new(code::INVALID_ARGUMENT, format!("`{k}` takes a text, and {v} was sent"), "send it as text (list_commands names the commands)"));
+            return Err(ToolError::new(
+                code::INVALID_ARGUMENT,
+                format!("`{k}` takes a text, and {v} was sent"),
+                "send it as text (list_commands names the commands)",
+            ));
         }
     }
     let (allowed, step): (&[&str], Step) = match (o.get("command").and_then(Value::as_str), o.get("text").and_then(Value::as_str)) {
@@ -1239,7 +1368,11 @@ fn step_of(op: &Value) -> Result<Step, ToolError> {
                 None | Some(Value::Null) => json!({}),
                 Some(p) if p.is_object() => p.clone(),
                 Some(p) => {
-                    return Err(ToolError::new(code::INVALID_ARGUMENT, format!("`params` takes an object, and {p} was sent"), "send the command's parameters as {name: value}"));
+                    return Err(ToolError::new(
+                        code::INVALID_ARGUMENT,
+                        format!("`params` takes an object, and {p} was sent"),
+                        "send the command's parameters as {name: value}",
+                    ));
                 }
             };
             (&["command", "params"], Step::Cmd(c.to_string(), p))
@@ -1286,9 +1419,44 @@ impl Engine {
         self.docs.list[i].session.state().map_err(engine_error)?;
         ctx.stage("editing", u64::try_from(all.len()).unwrap_or(0));
         let before = self.call.insert(Before::of(&self.docs.list[i]));
-        let r = edit_ops(&mut self.docs.list[i], before, all, !keep_going, one, ctx);
+        let known: Vec<u64> = before.docs.iter().map(|st| st.uid).collect();
+        // The commands the tools do (open, new, save, close) do not start however a command is reached: a command line, a script,
+        // AutoLISP's `command` (WHIQ item 29.9). Only while the caller's commands run: save itself runs SAVEAS.
+        let doc = &mut self.docs.list[i];
+        doc.session.command_gate = Some(refused_here);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| edit_ops(doc, before, all, !keep_going, one, ctx)));
+        doc.session.command_gate = None;
+        let r = r.unwrap_or_else(|p| std::panic::resume_unwind(p));
         self.call = None;
+        if r.is_ok() {
+            self.adopt_opened(i, &known);
+        }
         r
+    }
+
+    /// A drawing a command opened beside the document's own (COMPAREEXPORT makes one) becomes a document of its own, the active one,
+    /// as AutoCAD makes it current; the document keeps its drawing. (WHIQ item 29.9: it stayed inside the document, which then showed,
+    /// saved and rendered the new drawing in its place.)
+    fn adopt_opened(&mut self, i: usize, known: &[u64]) {
+        let session = &mut self.docs.list[i].session;
+        let Some(own) = session.docs.iter().position(|st| known.contains(&st.uid)) else { return };
+        let own_uid = session.docs[own].uid;
+        let mut opened = Vec::new();
+        let mut k = 0;
+        while k < session.docs.len() {
+            if known.contains(&session.docs[k].uid) {
+                k += 1;
+            } else {
+                opened.push(session.docs.remove(k));
+            }
+        }
+        session.active = session.docs.iter().position(|st| st.uid == own_uid).unwrap_or(0);
+        session.bump_doc_epoch();
+        for st in opened {
+            let mut s = Session::empty();
+            s.docs.push(st);
+            self.docs.add(s, None, "new", None, 0);
+        }
     }
 
     /// After a call panicked: the `execute` or `batch` it interrupted is undone whole, so the drawing (and what
@@ -1395,7 +1563,10 @@ fn edit_ops(doc: &mut Doc, before: &Before, all: &[Value], atomic: bool, one: bo
         return Err(ToolError::new(
             e.code.as_str(),
             format!("command {k} failed: {}", e.reason),
-            format!("{} — nothing of this call was applied; send it again with that command fixed, or with keepGoing: true to keep the others", e.next_step),
+            format!(
+                "{} — nothing of this call was applied; send it again with that command fixed, or with keepGoing: true to keep the others",
+                e.next_step
+            ),
         )
         .with("failed_at", json!(k))
         .with("rolled_back", json!(true))
@@ -1412,12 +1583,20 @@ fn edit_ops(doc: &mut Doc, before: &Before, all: &[Value], atomic: bool, one: bo
     v["failed"] = json!(results.len() - ok);
     // (item 26 blind review: the commands that failed are listed on their own, with their index and reason — in a long call they were past
     // the 25 results shown and only in the file)
-    let failed: Vec<Value> = results.iter().enumerate().filter(|(_, r)| r["ok"] != true).map(|(k, r)| json!({"index": k, "op": r["op"], "error": r.get("error").cloned().unwrap_or(Value::Null)})).collect();
+    let failed: Vec<Value> = results
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r["ok"] != true)
+        .map(|(k, r)| json!({"index": k, "op": r["op"], "error": r.get("error").cloned().unwrap_or(Value::Null)}))
+        .collect();
     v["results"] = json!(results);
     if failed.is_empty() {
         v["next_step"] = json!("save to keep the changes; render to look at them");
     } else {
-        v["next_step"] = json!(format!("{} command(s) failed (failed_commands names them and why) and the others were kept: fix and send those again, then save", failed.len()));
+        v["next_step"] = json!(format!(
+            "{} command(s) failed (failed_commands names them and why) and the others were kept: fix and send those again, then save",
+            failed.len()
+        ));
         v["failed_commands"] = json!(failed);
     }
     Ok(Reply::json(v))
@@ -1566,7 +1745,8 @@ mod tests {
         // edit of the other reference is refused after A's has been made.
         batch(&mut e, &c, json!({"commands": [{"command": "refedit", "params": {"handle": a}}]})).unwrap();
         let (doc, undo) = (state(&e).doc.clone(), labels(&e));
-        let r = batch(&mut e, &c, json!({"keepGoing": true, "commands": [{"command": "attedit", "params": {"block": "B", "values": {"NO": "2"}}}]})).unwrap();
+        let r = batch(&mut e, &c, json!({"keepGoing": true, "commands": [{"command": "attedit", "params": {"block": "B", "values": {"NO": "2"}}}]}))
+            .unwrap();
         assert_eq!(r["failed"], 1, "{r}");
         assert_eq!(r["results"][0]["rolled_back"], true, "{r}");
         assert!(Arc::ptr_eq(&state(&e).doc, &doc), "reference A keeps its old value");
@@ -2065,8 +2245,12 @@ mod tests {
         let (mut e, c, dir) = forest();
         let _limit = preview::lower_limit(300);
         // A frame for pdfbook: a closed polyline 420 x 297.
-        batch(&mut e, &c, json!({"commands": [{"command": "pline", "params": {"points": [[0, 0], [420, 0], [420, 297], [0, 297]], "closed": true}}]}))
-            .unwrap();
+        batch(
+            &mut e,
+            &c,
+            json!({"commands": [{"command": "pline", "params": {"points": [[0, 0], [420, 0], [420, 297], [0, 297]], "closed": true}}]}),
+        )
+        .unwrap();
         std::fs::write(dir.join("plan.svg"), "earlier").unwrap();
         let before = std::fs::read_dir(&dir).unwrap().count();
         let cmds = [
@@ -2138,9 +2322,7 @@ mod tests {
         let sheet = d.layouts[0].name.clone();
         d.add(&Space::Paper(sheet.clone()), Common { layer: "NoPlot".into(), ..Common::default() }, tree_array(10, 10)).unwrap();
         let _limit = preview::lower_limit(100);
-        let run = |e: &mut Engine, params: Value| {
-            e.call("batch", &json!({"commands": [{"command": "plot", "params": params}]}), &c).map(|_| ())
-        };
+        let run = |e: &mut Engine, params: Value| e.call("batch", &json!({"commands": [{"command": "plot", "params": params}]}), &c).map(|_| ());
         // offLayers: the PDF would draw the 500 pieces of the layer that is off.
         let err = run(&mut e, json!({"layout": "Model", "path": "off.pdf", "offLayers": true})).unwrap_err();
         let text = format!("{} {}", err.reason, err.next_step);
@@ -2233,10 +2415,7 @@ mod tests {
         assert!(matches!(pdf, cadcraft_io::Plot::Drawn(_)));
         // An unknown name on the io path: named, nearest names, where the list is.
         let msg = cadcraft_io::plot(d, &Space::Model, &json!({"blocks_as_boxes": ["Tre"]})).unwrap_err().to_string();
-        assert!(
-            msg.contains("`Tre`") && msg.contains("nearest block names: Tree") && msg.contains("inspect") && msg.contains("call again"),
-            "{msg}"
-        );
+        assert!(msg.contains("`Tre`") && msg.contains("nearest block names: Tree") && msg.contains("inspect") && msg.contains("call again"), "{msg}");
         let msg = cadcraft_io::plotter::plot(d, &Space::Model, &json!({"output": "png", "blocks_as_boxes": ["Tree"]})).unwrap_err().to_string();
         assert!(msg.contains("`save` tool") && msg.contains("call again"), "{msg}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -2352,8 +2531,7 @@ mod tests {
         }
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), before, "no file was written");
         // The engine's export does not draw boxes: given them it refuses, naming the tool that takes them.
-        let r =
-            e.call("batch", &json!({"commands": [{"command": "export", "params": {"path": "b.pdf", "blocks_as_boxes": ["Tree"]}}]}), &c);
+        let r = e.call("batch", &json!({"commands": [{"command": "export", "params": {"path": "b.pdf", "blocks_as_boxes": ["Tree"]}}]}), &c);
         let text = r.map(|_| ()).unwrap_err().text();
         assert!(text.contains("does not draw blocks as boxes") && text.contains("`save` tool") && text.contains("call again"), "{text}");
         assert!(!dir.join("b.pdf").exists());
@@ -2402,10 +2580,7 @@ mod tests {
         ];
         for (cmd, params) in cases {
             let text = s.execute(cmd, &params).map(|_| ()).expect_err(&format!("{cmd} ignored blocks_as_boxes")).to_string();
-            assert!(
-                text.contains("does not draw blocks as boxes") && text.contains("`save` tool") && text.contains("call again"),
-                "{cmd}: {text}"
-            );
+            assert!(text.contains("does not draw blocks as boxes") && text.contains("`save` tool") && text.contains("call again"), "{cmd}: {text}");
         }
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "nothing was written");
         // Without it they are not refused for that (a drawing file is not a picture).
@@ -2449,7 +2624,10 @@ mod tests {
                 && text.contains("the count may be wrong"),
             "{text}"
         );
-        assert!(text.contains("switch off more layers") && text.contains("blocks_as_boxes") && text.contains("call again") && !text.contains("try again"), "{text}");
+        assert!(
+            text.contains("switch off more layers") && text.contains("blocks_as_boxes") && text.contains("call again") && !text.contains("try again"),
+            "{text}"
+        );
         assert_eq!(err.extra["blocks_expanded_counted"], json!(500));
         // The same from a PDF sheet whose count said it fits.
         let sheet = cadcraft_io::SheetBlocks {
@@ -2475,9 +2653,8 @@ mod tests {
     fn the_refusal_fits_the_answer_budget_whatever_is_in_it() {
         use cadcraft_engine::render::{BlockCensus, BlockSaving, LayerOff};
         let long = "N".repeat(180);
-        let blocks: Vec<BlockSaving> = (0..300)
-            .map(|k| BlockSaving { block: format!("{long}{k:03}"), saving: 1_000_000 - k, total_if_boxed: Some(5_000_000 - k) })
-            .collect();
+        let blocks: Vec<BlockSaving> =
+            (0..300).map(|k| BlockSaving { block: format!("{long}{k:03}"), saving: 1_000_000 - k, total_if_boxed: Some(5_000_000 - k) }).collect();
         let layers: Vec<LayerOff> =
             (0..300).map(|k| LayerOff { layer: format!("{long}L{k:03}"), saving: 1_000 - k, total_if_off: Some(5_000_000 - k) }).collect();
         let census = BlockCensus { total: 6_000_000, heaviest: blocks, layers_off: layers, total_if_listed_boxed: 4_000_000, ..Default::default() };
@@ -2636,7 +2813,11 @@ mod tests {
         let e = preview::refusal(300, 900, preview::Through::Model, &none(Some(dim)), &[], 1_000_000);
         assert!(e.next_step.contains("(a dimension is drawn from its own block, and that block is not drawn as a box)"), "{}", e.next_step);
         let e = preview::refusal(300, 900, preview::Through::Model, &none(None), &[], 1_000_000);
-        assert!(e.next_step.contains("refers to no block") && !e.next_step.contains("a dimension is drawn") && !e.next_step.contains("definition"), "{}", e.next_step);
+        assert!(
+            e.next_step.contains("refers to no block") && !e.next_step.contains("a dimension is drawn") && !e.next_step.contains("definition"),
+            "{}",
+            e.next_step
+        );
     }
 
     /// "for N of the layers and blocks above" counts only what is shown; with entries the budget did not show it
@@ -2765,8 +2946,7 @@ mod tests {
         let r = e.call("render", &json!({"tiles": {"cols": 2, "rows": 1}, "format": "png"}), &c).unwrap();
         assert_eq!(r.extra.len(), 1, "one image: the tile that fits");
         // One tile asked for: the call's error.
-        let err =
-            e.call("render", &json!({"tiles": {"cols": 2, "rows": 1}, "tile": [0, 0], "output": "one.svg"}), &c).map(|_| ()).unwrap_err();
+        let err = e.call("render", &json!({"tiles": {"cols": 2, "rows": 1}, "tile": [0, 0], "output": "one.svg"}), &c).map(|_| ()).unwrap_err();
         assert_eq!(err.code, code::TOO_LARGE);
         assert!(!dir.join("one-c0r0.svg").exists() && !dir.join("one.svg").exists());
         let _ = std::fs::remove_dir_all(&dir);
@@ -2892,19 +3072,12 @@ mod tests {
         assert!(ways.contains("A leaves 1000; B leaves 1500"), "{ways}");
         assert!(ways.contains("still leaves 700, more than 300: boxes alone do not give a complete picture"), "{ways}");
         assert_eq!(e.extra["heaviest_blocks_all_boxed"], json!({"blocks": 2, "blocks_expanded_total": 700, "fits_one_picture": false}));
-        let layout = preview::ways_through(
-            300,
-            2100,
-            preview::Through::Layout,
-            &BlockCensus::default(),
-            &[],
-            preview::Shown::all(&BlockCensus::default()),
-        )
-        .join(" ");
-        assert!(layout.contains("viewport: <handle>") && layout.contains("does not reduce"), "{layout}");
-        let pdf =
-            preview::ways_through(300, 2100, preview::Through::Pdf, &BlockCensus::default(), &[], preview::Shown::all(&BlockCensus::default()))
+        let layout =
+            preview::ways_through(300, 2100, preview::Through::Layout, &BlockCensus::default(), &[], preview::Shown::all(&BlockCensus::default()))
                 .join(" ");
+        assert!(layout.contains("viewport: <handle>") && layout.contains("does not reduce"), "{layout}");
+        let pdf = preview::ways_through(300, 2100, preview::Through::Pdf, &BlockCensus::default(), &[], preview::Shown::all(&BlockCensus::default()))
+            .join(" ");
         assert!(pdf.contains("only places the drawing on the page"), "{pdf}");
     }
 
@@ -3409,9 +3582,18 @@ mod tests {
         let names: Vec<String> = definitions().iter().map(|d| d["name"].as_str().unwrap().to_string()).collect();
         assert_eq!(names, ["list_commands", "execute", "batch", "new", "open", "save", "close", "inspect", "render"]);
         let (mut e, c) = engine();
-        for old in
-            ["open_drawing", "new_drawing", "read_drawing", "search_drawing", "render_preview", "export", "edit", "save_drawing", "close_drawing", "roundtrip_check"]
-        {
+        for old in [
+            "open_drawing",
+            "new_drawing",
+            "read_drawing",
+            "search_drawing",
+            "render_preview",
+            "export",
+            "edit",
+            "save_drawing",
+            "close_drawing",
+            "roundtrip_check",
+        ] {
             assert_eq!(e.call(old, &json!({}), &c).map(|_| ()).unwrap_err().code, code::NOT_FOUND, "{old}");
         }
     }
@@ -3522,13 +3704,23 @@ mod tests {
         let (mut e, c) = engine();
         let r = batch(&mut e, &c, json!({"commands": [{"command": "line", "params": {"points": [[0, 0], [1, 0]]}}]})).unwrap();
         let l = made(&r, 0);
-        let r = batch(&mut e, &c, json!({"commands": [
-            {"command": "block", "params": {"name": "Inner", "base": [0, 0], "handles": [l], "keep": "delete"}},
-            {"command": "insert", "params": {"name": "Inner", "at": [0, 0]}},
-            {"command": "insert", "params": {"name": "Inner", "at": [5, 0]}}
-        ]})).unwrap();
+        let r = batch(
+            &mut e,
+            &c,
+            json!({"commands": [
+                {"command": "block", "params": {"name": "Inner", "base": [0, 0], "handles": [l], "keep": "delete"}},
+                {"command": "insert", "params": {"name": "Inner", "at": [0, 0]}},
+                {"command": "insert", "params": {"name": "Inner", "at": [5, 0]}}
+            ]}),
+        )
+        .unwrap();
         let i1 = made(&r, 1);
-        batch(&mut e, &c, json!({"commands": [{"command": "block", "params": {"name": "Outer", "base": [0, 0], "handles": [i1], "keep": "retain"}}]})).unwrap();
+        batch(
+            &mut e,
+            &c,
+            json!({"commands": [{"command": "block", "params": {"name": "Outer", "base": [0, 0], "handles": [i1], "keep": "retain"}}]}),
+        )
+        .unwrap();
         let n = state(&e).doc.entity_count();
         let err = e.call("execute", &json!({"command": "blocks.delete", "params": {"name": "Inner"}}), &c).map(|_| ()).unwrap_err();
         assert!(err.reason.contains("still used inside block `Outer`"), "{}", err.reason);
@@ -3561,7 +3753,9 @@ mod tests {
         assert!(!d.dirty() && d.saves == 1 && d.source.as_deref() == Some(std::fs::canonicalize(dir.join("a.dxf")).unwrap().as_path()));
         // no path: its own file (kept as OLD_ first); `format` changes the extension
         e.call("save", &json!({}), &c).unwrap();
-        assert!(dir.join("OLD_a.dxf").exists() || std::fs::read_dir(&dir).unwrap().any(|f| f.unwrap().file_name().to_string_lossy().starts_with("OLD_")));
+        assert!(
+            dir.join("OLD_a.dxf").exists() || std::fs::read_dir(&dir).unwrap().any(|f| f.unwrap().file_name().to_string_lossy().starts_with("OLD_"))
+        );
         e.call("save", &json!({"format": "dwg"}), &c).unwrap();
         assert!(dir.join("a.dwg").exists() && e.docs.list[0].format == "dwg" && e.docs.list[0].saves == 3);
         for (args, says) in [
@@ -3582,6 +3776,7 @@ mod tests {
     /// changed, and the active drawing when it moved; a read, a copy written as a picture or a refused call touches nothing.
     #[test]
     fn documents_touched_says_what_a_call_did() {
+        install_io();
         let dir = scratch("touched");
         let c = ctx(Some(dir.clone()), true);
         let mut e = Engine::default();
@@ -3599,7 +3794,10 @@ mod tests {
         assert_eq!(step(&mut e, "save", json!({"path": "t.svg"})), (true, None));
         let (ok, t) = step(&mut e, "save", json!({"path": "t.dxf"}));
         let file = std::fs::canonicalize(dir.join("t.dxf")).unwrap().to_string_lossy().into_owned();
-        assert!(ok && t.as_ref().unwrap()["saved"] == json!([{"document": "doc-1", "path": file}]) && t.as_ref().unwrap().get("opened").is_none(), "{t:?}");
+        assert!(
+            ok && t.as_ref().unwrap()["saved"] == json!([{"document": "doc-1", "path": file}]) && t.as_ref().unwrap().get("opened").is_none(),
+            "{t:?}"
+        );
         assert_eq!(step(&mut e, "execute", json!({"command": "undo"})), (true, Some(json!({"changed": ["doc-1"]}))));
         // a second drawing opened from the file, then closed: the first is active again
         let (ok, t) = step(&mut e, "open", json!({"path": "t.dxf"}));
@@ -3609,9 +3807,92 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The command line, a script and AutoLISP reach files only inside the roots, and do not open, save or close drawings behind
+    /// the tools' backs; a drawing a command opens (COMPAREEXPORT) is a document of its own (WHIQ item 29.9).
+    #[test]
+    fn the_command_line_stays_inside_the_roots() {
+        install_io();
+        let dir = scratch("cmdline-roots");
+        for d in ["in", "out", "elsewhere"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let outside = std::fs::canonicalize(dir.join("elsewhere")).unwrap();
+        std::fs::write(outside.join("secret.txt"), "not yours").unwrap();
+        let c = Ctx::new(Settings { roots: Roots { read: Some(dir.join("in")), write: Some(dir.join("out")) }, ..Settings::default() });
+        let mut e = Engine::default();
+        e.call("new", &json!({}), &c).unwrap();
+        let text = |e: &mut Engine, t: &str| e.call("execute", &json!({"text": t}), &c).map(|r| r.value);
+        let o = outside.display().to_string();
+        // AutoLISP: a file outside the roots is not there to read, and is not written
+        let r = text(&mut e, &format!("(princ (open \"{o}/secret.txt\" \"r\"))")).unwrap();
+        assert_eq!(r["result"]["output"].as_array().and_then(|l| l.last()).and_then(Value::as_str), Some("nil"), "{r}");
+        text(&mut e, &format!("(setq f (open \"{o}/planted.lsp\" \"w\")) (if f (progn (write-line \"x\" f) (close f)))")).unwrap();
+        assert!(!outside.join("planted.lsp").exists());
+        let r = text(&mut e, &format!("(princ (findfile \"{o}/secret.txt\"))")).unwrap();
+        assert_eq!(r["result"]["output"].as_array().and_then(|l| l.last()).and_then(Value::as_str), Some("nil"), "{r}");
+        // a command with JSON on the command line: refused outside, written inside (a relative name in the write root)
+        text(&mut e, "line 0,0 10,10").unwrap();
+        let err = text(&mut e, &format!("wblock {{\"path\": \"{o}/w.dxf\", \"handles\": []}}")).unwrap_err();
+        assert!(err.reason.contains("outside the folders"), "{}", err.reason);
+        assert!(!outside.join("w.dxf").exists());
+        let r = text(&mut e, "wblock {\"path\": \"w.dxf\"}");
+        assert!(r.is_ok() && dir.join("out/w.dxf").is_file(), "{r:?}");
+        // a script file outside the roots is not run
+        std::fs::write(outside.join("s.scr"), "circle 0,0 1\n").unwrap();
+        assert!(text(&mut e, &format!("script {{\"path\": \"{o}/s.scr\"}}")).is_err());
+        // open, save and close: the tools' work, however the command is reached
+        for t in [format!("saveas {{\"path\": \"{o}/x.dxf\"}}"), "saveas".into(), "_.close".into(), format!("open {{\"path\": \"{o}/a.dxf\"}}")] {
+            let err = text(&mut e, &t).unwrap_err();
+            assert!(err.reason.contains("not run as a command here"), "{t}: {}", err.reason);
+        }
+        // AutoLISP's command answers nil and prints why, as it does for any command that does not run
+        let r = text(&mut e, "(command \"_.qsave\")").unwrap();
+        assert!(r["result"]["output"].to_string().contains("not run as a command here"), "{r}");
+        assert!(!outside.join("x.dxf").exists());
+        // the tools' own save still runs SAVEAS
+        e.call("save", &json!({"path": "kept.dxf"}), &c).unwrap();
+        assert!(dir.join("out/kept.dxf").is_file());
+        // COMPAREEXPORT opens the comparison as a new document; the first keeps its drawing
+        let entities = |e: &mut Engine, d: &str| e.call("inspect", &json!({"document": d}), &c).unwrap().value["entities"].clone();
+        let before = entities(&mut e, "doc-1");
+        e.call("execute", &json!({"command": "circle", "params": {"center": [50, 50], "radius": 3}}), &c).unwrap();
+        e.call("execute", &json!({"command": "compare", "params": {"path": "kept.dxf"}}), &c).unwrap();
+        let (m, act) = (e.marks(), e.active_handle());
+        e.call("execute", &json!({"command": "compareexport"}), &c).unwrap();
+        let t = super::super::docs::touched(&m, &e.marks(), act.as_deref(), e.active_handle().as_deref()).unwrap();
+        assert_eq!(t["opened"][0]["document"], "doc-2", "{t}");
+        assert_eq!(t["active"], "doc-2", "{t}");
+        assert_eq!(e.docs.list[0].session.docs.len(), 1);
+        assert_ne!(entities(&mut e, "doc-1"), before, "doc-1 still has its own drawing (with the circle)");
+        assert!(e.docs.list[1].name().starts_with("compare_"), "{}", e.docs.list[1].name());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An open stopped while it checks what a save would drop keeps nothing: the drawing it opened is closed again and the document
+    /// that was active stays active (item 29.9, blind review).
+    #[test]
+    fn a_stopped_open_closes_the_drawing_it_opened() {
+        install_io();
+        let dir = scratch("stopped-open");
+        let c = ctx(Some(dir.clone()), true);
+        let mut e = Engine::default();
+        e.call("new", &json!({}), &c).unwrap();
+        e.call("execute", &json!({"command": "circle", "params": {"center": [0, 0], "radius": 1}}), &c).unwrap();
+        e.call("save", &json!({"path": "a.dxf"}), &c).unwrap();
+        e.call("new", &json!({}), &c).unwrap();
+        let before = (e.docs.list.len(), e.docs.active.clone());
+        STOP_IN_SAVE_CHECK.with(|x| x.set(true));
+        let r = e.call("open", &json!({"path": "a.dxf"}), &c);
+        STOP_IN_SAVE_CHECK.with(|x| x.set(false));
+        assert_eq!(r.err().map(|e| e.code), Some(code::CANCELLED.to_string()));
+        assert_eq!((e.docs.list.len(), e.docs.active.clone()), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// open says what a save in the drawing's own format would drop (owner D2 A): nothing when nothing would be.
     #[test]
     fn open_says_what_a_save_would_drop() {
+        install_io();
         let dir = scratch("open");
         let c = ctx(Some(dir.clone()), true);
         let mut e = Engine::default();
@@ -3638,5 +3919,36 @@ mod tests {
         assert!(err.reason.contains("`query` is required") && err.next_step.contains("section: \"find\""), "{}", err.text());
         let err = e.call("inspect", &json!({"section": "nope"}), &c).map(|_| ()).unwrap_err();
         assert!(err.next_step.contains("find") && err.next_step.contains("takeoff"), "{}", err.text());
+    }
+}
+#[cfg(test)]
+mod file_reading {
+    /// execute and batch name the commands that read a file their params name, so the platform stages it (item 29.9, blind review);
+    /// a path that is a drawing object, an answer's field or a file a command writes is not one.
+    #[test]
+    fn the_commands_that_read_a_file_are_named() {
+        let m = super::file_reading_commands();
+        for (id, key) in [
+            ("xattach", "path"),
+            ("xa", "path"),
+            ("insert", "file"),
+            ("import", "path"),
+            ("compare", "path"),
+            ("script", "path"),
+            ("appload", "path"),
+            ("hatch", "patternFile"),
+            ("linetype", "file"),
+            ("datalink", "path"),
+        ] {
+            assert!(m[id].as_array().is_some_and(|k| k.iter().any(|x| x == key)), "{id} {key}: {}", m[id]);
+        }
+        for id in ["array", "arraypath", "xref", "dataextraction", "eattext", "wblock", "saveas", "open", "export"] {
+            assert!(m.get(id).is_none(), "{id}: {}", m[id]);
+        }
+        let defs = super::definitions();
+        for tool in ["execute", "batch"] {
+            let d = defs.iter().find(|d| d["name"] == tool).unwrap();
+            assert_eq!(d["_meta"]["whiq/files"]["commands"], m, "{tool}");
+        }
     }
 }

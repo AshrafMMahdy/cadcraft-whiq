@@ -29,7 +29,10 @@ const MAX_TRIES: u32 = 32;
 /// A fresh temporary file is created with exclusive semantics in `path`'s own directory, the bytes
 /// are written through the retained handle and flushed, and the temporary is then renamed over
 /// `path`. On any failure the temporary is removed and the original `path` is left untouched.
+///
+/// The path goes through the host's rule first ([`crate::file_guard`]).
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let path = &crate::file_guard::check(path, crate::file_guard::Access::Write)?;
     let permissions = match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() => Some(meta.permissions()),
         Ok(_) => None,

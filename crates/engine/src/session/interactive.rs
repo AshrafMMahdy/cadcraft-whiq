@@ -48,6 +48,9 @@ impl Session {
                 return Ok(());
             }
         }
+        if let Some(why) = self.command_gate.and_then(|gate| gate(spec.id)) {
+            return Err(EngineError::Disabled(spec.id.into(), why));
+        }
         let nested = transparent && spec.transparent && self.running.is_some() && spec.interactive.is_some();
         // Ctrl+Z / U / UNDO while a command's prompt offers its own Undo keyword (LINE, PLINE…)
         // takes back the last segment and keeps the command running, as the keyword does.

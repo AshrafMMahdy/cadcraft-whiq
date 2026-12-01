@@ -427,3 +427,23 @@ agent is given, 3 control) and `evict`, the platform's. No old name answers (own
   version a save writes (2004 at least).
 - Tests: `crates/mcp` unit tests (the vocabulary, execute and batch shapes, attedit by block, blocks.delete and the nested purge,
   save routing, documents_touched, open's check, inspect find), the contract suite and the smoke updated to the new tools.
+- **The command line stays inside the roots** (review of item 29.9): a command line, a script and AutoLISP name files the tools
+  never see (`wblock {"path": …}` typed, `(open "…" "w")`, `findfile`, an xref or a data link stored in a drawing, `script`,
+  `appload`). Every file the engine opens on a path it was given now goes through `cadcraft_engine::file_guard`: the MCP server puts
+  its roots in force around each call (`Engine::call`), so such a path is resolved in the roots (a relative one where the tools
+  resolve it) or refused with the server's reason; the desktop app and the other subcommands set no rule and are unchanged. An xref
+  whose places are all outside the roots is `Unresolved` ("outside the folders this program may read"); a name beside the drawing
+  inside them is still found.
+- **The tools' own commands at the command line** (same review): `Session::command_gate`, set by the MCP server while a caller's
+  commands run, refuses open, new, save, saveas, close… however they are reached (typed, a script, AutoLISP's `command`), as
+  `{command}` already did; the server's own save still runs SAVEAS.
+- **A drawing a command opens** (COMPAREEXPORT) becomes a document of its own, active as AutoCAD makes it current; it stayed inside
+  the first document, which then showed, saved and rendered it in its place.
+- **A stopped open** closes the drawing it opened (the stop came during the check of what a save would drop); that check reports its
+  four steps.
+- **The files commands read**: `execute` and `batch` carry `_meta["whiq/files"].commands`, the commands that read a file their params
+  name (xattach, insert, import, compare, script, appload, hatch patterns, linetypes, data links…; from each command's parameter
+  docs, ids and aliases), so the platform stages that file. DATAEXTRACTION / EATTEXT write their `file` (it was resolved as a read),
+  and STYLESMANAGER's `save` writes its `path`.
+- Tests: `the_command_line_stays_inside_the_roots`, `a_stopped_open_closes_the_drawing_it_opened`,
+  `the_commands_that_read_a_file_are_named`, `file_guard`'s own; the tests that save a drawing install the file hooks themselves.

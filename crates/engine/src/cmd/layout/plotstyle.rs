@@ -303,11 +303,13 @@ fn run_stylesmanager(s: &mut Session, p: &Value) -> Result<Value> {
                 (None, Some(_path)) => {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
-                        let meta = std::fs::metadata(_path).map_err(|e| bad(cmd, format!("{_path}: {e}")))?;
+                        let file = crate::file_guard::check(std::path::Path::new(_path), crate::file_guard::Access::Read)
+                            .map_err(|e| bad(cmd, format!("{_path}: {e}")))?;
+                        let meta = std::fs::metadata(&file).map_err(|e| bad(cmd, format!("{_path}: {e}")))?;
                         if meta.len() > cadcraft_doc::MAX_TABLE_FILE as u64 {
                             return Err(bad(cmd, format!("{_path}: the plot style table file is too large")));
                         }
-                        std::fs::read_to_string(_path).map_err(|e| bad(cmd, format!("{_path}: {e}")))?
+                        std::fs::read_to_string(&file).map_err(|e| bad(cmd, format!("{_path}: {e}")))?
                     }
                     #[cfg(target_arch = "wasm32")]
                     return Err(bad(cmd, "files can't be read here: pass `text`"));
@@ -333,9 +335,12 @@ fn run_stylesmanager(s: &mut Session, p: &Value) -> Result<Value> {
                 Some(_path) => {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
-                        let tmp = format!("{_path}.cadcraft-tmp");
+                        let file = crate::file_guard::check(std::path::Path::new(_path), crate::file_guard::Access::Write)
+                            .map_err(|e| bad(cmd, format!("{_path}: {e}")))?;
+                        let mut tmp = file.clone().into_os_string();
+                        tmp.push(".cadcraft-tmp");
                         std::fs::write(&tmp, text.as_bytes()).map_err(|e| bad(cmd, format!("{_path}: {e}")))?;
-                        std::fs::rename(&tmp, _path).map_err(|e| bad(cmd, format!("{_path}: {e}")))?;
+                        std::fs::rename(&tmp, &file).map_err(|e| bad(cmd, format!("{_path}: {e}")))?;
                         Ok(json!({ "name": name, "path": _path, "bytes": text.len() }))
                     }
                     #[cfg(target_arch = "wasm32")]

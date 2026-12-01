@@ -16,7 +16,10 @@ use std::path::Path;
 ///
 /// Returns an error if the path is not a regular file, cannot be opened, or holds more than `max`
 /// bytes. At most `max + 1` bytes are ever buffered, so an endless device cannot exhaust memory.
+///
+/// The path goes through the host's rule first ([`crate::file_guard`]).
 pub fn read_capped(path: &Path, max: usize) -> io::Result<Vec<u8>> {
+    let path = &crate::file_guard::check(path, crate::file_guard::Access::Read)?;
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]

@@ -18,6 +18,7 @@ pub mod blockedit;
 pub mod capped_read;
 pub mod cmd;
 pub mod doc_path;
+pub mod file_guard;
 mod finite;
 pub mod grip_dims;
 pub mod grips;
@@ -92,6 +93,11 @@ pub struct Session {
     /// than `limit`, writes nothing and says so, instead of drawing the sheet with the block contents
     /// past the limit left out. Off (`None`) in the desktop app; the MCP server turns it on.
     pub complete_pictures: Option<PictureRule>,
+    /// `Some(rule)`: a command the rule names (with its reason) does not start, however it is reached
+    /// (typed, a script, AutoLISP's `command`, a transparent call). Off (`None`) in the desktop app;
+    /// the MCP server turns it on while it runs a caller's commands, for the commands its own tools do
+    /// (open, save, close: WHIQ item 29.9).
+    pub command_gate: Option<fn(&str) -> Option<String>>,
     /// Monotonic count of changes to the open drawings and the active one. A screenshot queued
     /// across a switch is rejected even when a later switch returns to the same drawing.
     pub doc_epoch: u64,
@@ -180,6 +186,7 @@ impl Session {
             docs: Vec::new(),
             active: 0,
             complete_pictures: None,
+            command_gate: None,
             doc_epoch: 0,
             settings: Settings::default(),
             running: None,

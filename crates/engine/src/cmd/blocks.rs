@@ -409,7 +409,7 @@ fn run_wblock(s: &mut Session, p: &Value) -> Result<Value> {
     super::exchange::picture_fits_for_file(s, "wblock", &path, &d, p)?;
     let bytes = (hooks.write)(&d, &path).map_err(|e| bad("wblock", e))?;
     #[cfg(not(target_arch = "wasm32"))]
-    std::fs::write(&path, &bytes).map_err(|e| bad("wblock", format!("{path}: {e}")))?;
+    crate::file_guard::write(&path, &bytes).map_err(|e| bad("wblock", format!("{path}: {e}")))?;
     Ok(json!({ "path": path, "entities": d.model.len(), "bytes": bytes.len() }))
 }
 
@@ -448,17 +448,28 @@ fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
     locked.sort();
     locked.dedup();
     if !locked.is_empty() {
-        return Err(bad("blocks.delete", format!("references of `{block}` are on locked layers ({}): unlock them first (layer.set {{name, locked: false}})", locked.join(", "))));
+        return Err(bad(
+            "blocks.delete",
+            format!("references of `{block}` are on locked layers ({}): unlock them first (layer.set {{name, locked: false}})", locked.join(", ")),
+        ));
     }
     let hs: Vec<Handle> = refs.iter().map(|e| e.handle).collect();
     let d = s.doc_mut()?;
     let erased = hs.iter().filter(|h| d.remove_entity(**h).is_some()).count();
     // the session puts back what a failed command did: the references stay
     if let Some(outer) = purge::named_inside(d, &block) {
-        return Err(bad("blocks.delete", format!("`{block}` is still used inside block `{outer}`: delete `{outer}` first, or take `{block}` out of it (PURGE leaves a block in use)")));
+        return Err(bad(
+            "blocks.delete",
+            format!(
+                "`{block}` is still used inside block `{outer}`: delete `{outer}` first, or take `{block}` out of it (PURGE leaves a block in use)"
+            ),
+        ));
     }
     if purge::used_blocks(d).contains(&block.to_ascii_uppercase()) {
-        return Err(bad("blocks.delete", format!("`{block}` is still used by a dimension or a dimension style: remove that use first (PURGE leaves a block in use)")));
+        return Err(bad(
+            "blocks.delete",
+            format!("`{block}` is still used by a dimension or a dimension style: remove that use first (PURGE leaves a block in use)"),
+        ));
     }
     let key = d.blocks.keys().find(|k| k.eq_ignore_ascii_case(&block)).cloned();
     if !key.is_some_and(|k| d.blocks.remove(&k).is_some()) {

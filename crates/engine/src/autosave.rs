@@ -299,6 +299,8 @@ mod native {
     /// The autosave files in `dir` left behind by apps that are no longer running (never those of
     /// `own`, this app's instance), oldest first.
     pub fn recoverable(dir: &Path, own: &str) -> Vec<Recoverable> {
+        let Ok(dir) = crate::file_guard::check(dir, crate::file_guard::Access::Read) else { return Vec::new() };
+        let dir = dir.as_path();
         let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
         let mut alive: HashMap<String, bool> = HashMap::new();
         let mut out = Vec::new();
@@ -328,12 +330,19 @@ mod native {
             log::warn!("autosave: not deleting {path}: not an autosave file");
             return;
         }
-        if let Err(e) = std::fs::remove_file(path)
+        let file = match crate::file_guard::check(Path::new(path), crate::file_guard::Access::Write) {
+            Ok(f) => f,
+            Err(e) => {
+                log::warn!("autosave: not deleting {path}: {e}");
+                return;
+            }
+        };
+        if let Err(e) = std::fs::remove_file(&file)
             && e.kind() != std::io::ErrorKind::NotFound
         {
             log::warn!("autosave: can't delete {path}: {e}");
         }
-        if let Some(dir) = Path::new(path).parent() {
+        if let Some(dir) = file.parent() {
             prune_locks(dir);
         }
     }

@@ -273,7 +273,7 @@ fn import_drawing(s: &mut Session, src: &Drawing, at: Vec2, scale: f64, file: &s
 fn read_file(_path: &str) -> Result<Vec<u8>> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        std::fs::read(_path).map_err(|e| bad("import", format!("{_path}: {e}")))
+        crate::file_guard::read(_path).map_err(|e| bad("import", format!("{_path}: {e}")))
     }
     #[cfg(target_arch = "wasm32")]
     Err(bad("import", "paths are not available on the web; pass `data`"))
@@ -413,7 +413,10 @@ fn run_preview(s: &mut Session, p: &Value) -> Result<Value> {
     // (item 26 rule 1: a width outside 16–4,096 px is refused, not held to it)
     let width = match p.get("width").filter(|v| !v.is_null()) {
         None => PREVIEW_PX,
-        Some(w) => w.as_u64().filter(|w| (16..=MAX_PREVIEW_PX).contains(w)).ok_or_else(|| bad("preview", format!("`width` must be a whole number of pixels from 16 to {MAX_PREVIEW_PX}")))?,
+        Some(w) => w
+            .as_u64()
+            .filter(|w| (16..=MAX_PREVIEW_PX).contains(w))
+            .ok_or_else(|| bad("preview", format!("`width` must be a whole number of pixels from 16 to {MAX_PREVIEW_PX}")))?,
     };
     let height = ((width as f64) * sheet.size.y / sheet.size.x).round();
     let height = if height.is_finite() { (height as u64).clamp(16, MAX_PREVIEW_PX) } else { width };

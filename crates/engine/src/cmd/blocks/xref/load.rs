@@ -145,6 +145,8 @@ pub(crate) enum Missing {
     NotFound,
     /// The saved path isn't followed, and there is no file of its name beside the host.
     Refused(Refused),
+    /// The host does not let the engine read the places it would look (WHIQ item 29.9: [`crate::file_guard`]).
+    Outside,
 }
 
 impl Missing {
@@ -155,6 +157,7 @@ impl Missing {
                 (XrefStatus::NotFound, format!("{path}: {why}"))
             }
             Self::Refused(r) => (XrefStatus::Unresolved, format!("{path}: not opened, {r}")),
+            Self::Outside => (XrefStatus::Unresolved, format!("{path}: not opened, it is outside the folders this program may read")),
         }
     }
 }
@@ -208,14 +211,27 @@ pub(crate) fn find(path: &str, host: Option<&Path>, chosen: bool) -> Result<Path
         return Err(Missing::NotFound);
     }
     let (files, refused) = candidates(path, host, chosen);
+    // A place the host's rule does not let the engine read is not looked at (a file of the name beside
+    // the host may still be).
+    let mut outside = false;
     #[cfg(not(target_arch = "wasm32"))]
-    let found = files.into_iter().find(|p| p.is_file());
+    let found = files.into_iter().find_map(|p| match crate::file_guard::check(&p, crate::file_guard::Access::Read) {
+        Ok(p) => p.is_file().then_some(p),
+        Err(_) => {
+            outside = true;
+            None
+        }
+    });
     #[cfg(target_arch = "wasm32")]
     let found: Option<PathBuf> = {
         let _ = files;
         None
     };
-    found.ok_or(refused.map_or(Missing::NotFound, Missing::Refused))
+    found.ok_or(match refused {
+        Some(r) => Missing::Refused(r),
+        None if outside => Missing::Outside,
+        None => Missing::NotFound,
+    })
 }
 
 /// Read a drawing file through the host's io hooks, counting its bytes against the load's total.
@@ -226,6 +242,7 @@ fn read(file: &Path, cx: &mut Ctx) -> Result<Drawing, String> {
         use std::io::Read;
         let left = MAX_XREF_TOTAL_BYTES.saturating_sub(cx.bytes);
         let limit = MAX_XREF_BYTES.min(left);
+        let file = &crate::file_guard::check(file, crate::file_guard::Access::Read).map_err(|e| e.to_string())?;
         let mut f = std::fs::File::open(file).map_err(|e| e.to_string())?;
         let len = f.metadata().map_err(|e| e.to_string())?.len();
         let too_big = || {
