@@ -447,3 +447,27 @@ agent is given, 3 control) and `evict`, the platform's. No old name answers (own
   and STYLESMANAGER's `save` writes its `path`.
 - Tests: `the_command_line_stays_inside_the_roots`, `a_stopped_open_closes_the_drawing_it_opened`,
   `the_commands_that_read_a_file_are_named`, `file_guard`'s own; the tests that save a drawing install the file hooks themselves.
+
+## Item 30: upstream fixes taken, and faults of ours fixed (2026-12-04)
+
+- Upstream picks and ports: layers frozen in one viewport (DXF group 331, 341 in an R2000 DXF; #2575) are no longer drawn in it;
+  a viewport looks at its view target plus its centre (#2492/#2508) and turns with its view twist (212f6cc9, f7494840, 4c61c3c8,
+  ported: `Viewport.twist`, read, drawn, saved as group 51, used by snapping, selection and Preview's viewport window); a DWG
+  hatch's elliptic boundary edge angles read as degrees (#3332), the shared start vertex of elliptic edges kept once, and HATCH
+  edge paths chained by their ends (02ea1d1c, 3da5c2c3, 36488186), so a take-off perimeter of a boundary stored out of order is
+  right; MTEXT columns (#2247/#2416, #2248): legacy column groups stay out of the entity, the R2018 embedded column object is read
+  and written with its height, and the column count and width come from the column groups; DXF reader hardening (#1025: trailing
+  spaces, CR-only line ends, a byte-order mark, section names); Arabic harakat no longer block the Lam-Alef ligature and paragraph
+  direction skips bidi isolates (#1033); single-line TEXT and attributes run left to right as AutoCAD lays them out (#2500/#2618,
+  hand-ported: this fork has no Thai shaping, so the bidi path is taken for right-to-left text as before); a DIMENSION moved by an
+  old AutoCAD draws its block at its insertion point (#2634/#2636); a block reference draws its constant attribute values (#3413)
+  and they count in its extents, per reference; drawings with many groups read in linear time (#862/#2645).
+- Ours: on Windows a `\\server\share` path outside every root is refused before anything resolves it (resolving it makes Windows
+  connect and offer the user's credentials); `inspect text`, `find`, the title block and the summary's text count read a block's
+  constant attribute values for each reference, an attribute of the same tag on the reference taking their place.
+- Not ported: editing inside a twisted viewport (MSPACE, upstream's DVIEW twist command); the drawing, snapping and selection
+  through it are.
+- Upstream's numbers in the hatch edge chaining (1e-9 and 1e-6 as end-point tolerances, 32 as the edge count above which it
+  stops trying orders) come as upstream wrote them.
+- Upstream tests that call `dwg_worker::allow_in_process()` run without it: this fork has no DWG worker.
+- Release: the fonts come from this fork's `craft-fonts` branch (storytold/craft-fonts 4391305, tree 93881ff, checked at build).
