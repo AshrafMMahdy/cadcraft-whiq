@@ -467,7 +467,8 @@ agent is given, 3 control) and `evict`, the platform's. No old name answers (own
   constant attribute values for each reference, an attribute of the same tag on the reference taking their place.
 - Not ported: editing inside a twisted viewport (MSPACE, upstream's DVIEW twist command); the drawing, snapping and selection
   through it are.
-- Upstream's numbers in the hatch edge chaining (1e-9 and 1e-6 as end-point tolerances, 32 as the edge count above which it
-  stops trying orders) come as upstream wrote them.
+- Upstream's numbers in the hatch edge chaining come as upstream wrote them: 1e-9 (points this close are one vertex), 1e-6 (the
+  share of a loop's extent within which two edge ends meet) and 32 (ends looked at per end of the loop; a crafted loop that needs
+  more is read in file order, as before the chaining).
 - Upstream tests that call `dwg_worker::allow_in_process()` run without it: this fork has no DWG worker.
 - Release: the fonts come from this fork's `craft-fonts` branch (storytold/craft-fonts 4391305, tree 93881ff, checked at build).
