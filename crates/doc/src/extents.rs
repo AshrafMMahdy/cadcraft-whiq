@@ -71,10 +71,13 @@ fn attrib_layer<'a>(d: &'a Drawing, ins: &crate::Insert, a: &'a crate::Attrib) -
 }
 
 /// The box of a constant attribute definition's value, as a block reference draws it.
-fn constant_box(a: &crate::Attrib) -> Bounds2 {
+/// Upright when the definition matches the layout's orientation, like other text (#2498; upstream
+/// b9821b2b): the renderer draws it so.
+fn constant_box(a: &crate::Attrib, upright: bool) -> Bounds2 {
+    let turn = |r: f64| if upright { 0.0 } else { r };
     match a.multiline_text() {
-        Some(m) if !blank(&m.contents) => mtext_box(&m),
-        None if !blank(&a.text.value) => text_box(&a.text, a.text.value.chars().count()),
+        Some(m) if !blank(&m.contents) => mtext_box(&crate::MText { rotation: turn(m.rotation), ..m }),
+        None if !blank(&a.text.value) => text_box(&crate::Text { rotation: turn(a.text.rotation), ..a.text.clone() }, a.text.value.chars().count()),
         _ => Bounds2::EMPTY,
     }
 }
@@ -224,7 +227,7 @@ fn bounds_in<'a>(d: &'a Drawing, e: &Entity, depth: usize, blocks: &mut HashMap<
                             && layer_counts(d, &be.common.layer, off_counts)
                             && !ins.attribs.iter().any(|r| r.tag.eq_ignore_ascii_case(&a.tag)) =>
                     {
-                        acc.union(&constant_box(a))
+                        acc.union(&constant_box(a, be.common.matches_layout_orientation()))
                     }
                     _ => acc,
                 });

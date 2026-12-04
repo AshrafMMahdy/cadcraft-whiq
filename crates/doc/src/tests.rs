@@ -763,3 +763,23 @@ fn constant_values_count_in_extents_as_attmode_shows_them() {
     assert!(top(1, true) < 40.0);
     assert!(top(2, true) > 40.0, "ATTMODE 2 shows an invisible one");
 }
+
+#[test]
+fn a_constant_value_that_matches_the_layout_orientation_is_measured_upright() {
+    // Drawn upright whatever rotation is stored (#2498), so the extents are those of rotation 0
+    // (upstream b9821b2b).
+    let def = |rotation: f64, upright: bool| {
+        let mut a = plain_attrib("C");
+        a.text.value = "a long constant value".into();
+        a.text.rotation = rotation;
+        a.constant = true;
+        let mut e = Entity::new(Handle(2), EntityKind::AttDef(a));
+        if upright {
+            e.common.xdata = vec![RawTag { code: 1001, value: "AcadAnnoPO".into() }, RawTag { code: 1070, value: "1".into() }];
+        }
+        e
+    };
+    let flat = extents_pair(&drawing_with_block(def(0.0, false)));
+    assert_eq!(extents_pair(&drawing_with_block(def(std::f64::consts::FRAC_PI_2, true))), flat);
+    assert_ne!(extents_pair(&drawing_with_block(def(std::f64::consts::FRAC_PI_2, false))), flat, "a plain one keeps its rotation");
+}
