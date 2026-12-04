@@ -68,6 +68,8 @@ pub struct Visit<'a> {
     pub via: &'a [String],
     /// The outermost block reference this entity is reached through.
     pub top_insert: Option<cadcraft_engine::doc::Handle>,
+    /// The innermost block reference this entity is reached through (the one whose block holds it).
+    pub parent: Option<&'a cadcraft_engine::doc::Insert>,
     /// The layer it shows on (an entity on layer 0 inside a block takes the reference's).
     pub layer: &'a str,
 }
@@ -136,7 +138,7 @@ pub fn walk<'a>(
     f: &mut dyn FnMut(&Visit<'_>) -> bool,
 ) -> Result<(), ToolError> {
     let mut n = 0u64;
-    walk_in(d, store, space, Xf::ID, &mut Vec::new(), None, "0", expand, ctx, &mut n, f).map(|_| ())
+    walk_in(d, store, space, Xf::ID, &mut Vec::new(), None, None, "0", expand, ctx, &mut n, f).map(|_| ())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -147,6 +149,7 @@ fn walk_in<'a>(
     xf: Xf,
     via: &mut Vec<String>,
     top: Option<cadcraft_engine::doc::Handle>,
+    parent: Option<&'a cadcraft_engine::doc::Insert>,
     parent_layer: &str,
     expand: bool,
     ctx: &Ctx,
@@ -159,7 +162,7 @@ fn walk_in<'a>(
             ctx.check()?;
         }
         let layer = if !via.is_empty() && e.common.layer == "0" { parent_layer.to_string() } else { e.common.layer.clone() };
-        let v = Visit { e, space, xf, via, top_insert: top, layer: &layer };
+        let v = Visit { e, space, xf, via, top_insert: top, parent, layer: &layer };
         if !f(&v) {
             return Ok(false);
         }
@@ -177,7 +180,7 @@ fn walk_in<'a>(
         {
             let inner = xf.then_insert(i.insert, i.scale, i.rotation, b.base);
             via.push(b.name.clone());
-            let go = walk_in(d, &b.entities, space, inner, via, top.or(Some(e.handle)), &layer, expand, ctx, n, f)?;
+            let go = walk_in(d, &b.entities, space, inner, via, top.or(Some(e.handle)), Some(i), &layer, expand, ctx, n, f)?;
             via.pop();
             if !go {
                 return Ok(false);
@@ -324,7 +327,7 @@ fn each_text(d: &Drawing, sp: &[(String, Space)], flt: &Filter, ctx: &Ctx, f: &m
     for (name, space) in sp {
         let Some(store) = d.space(space) else { continue };
         walk(d, store, name, flt.expand_blocks, ctx, &mut |v| {
-            for (ty, text, at, h, rot, style, tag) in text_items(v.e) {
+            for (ty, text, at, h, rot, style, tag) in text_items(v.e).into_iter().chain(reference_constants(d, v.e, flt.expand_blocks)) {
                 let at = v.xf.apply(at);
                 if text.trim().is_empty() || !flt.layer_ok(v.layer) || !flt.at_ok(at) || !flt.text_ok(&text) {
                     continue;
@@ -332,7 +335,7 @@ fn each_text(d: &Drawing, sp: &[(String, Space)], flt: &Filter, ctx: &Ctx, f: &m
                 // An attribute definition inside a referenced block shows as the reference's attribute
                 // (a constant one has none: it reads as the reference's attribute here).
                 let ty = match ty {
-                    "AttDef" if !v.via.is_empty() => match through_reference(v.e) {
+                    "AttDef" if !v.via.is_empty() => match through_reference(v) {
                         Some(t) => t,
                         None => continue,
                     },
@@ -353,12 +356,41 @@ pub type TextItem = (&'static str, String, Vec2, f64, f64, String, Option<String
 
 /// (WHIQ item 30) How an attribute definition seen through a block reference reads: a constant one
 /// (no attribute of its own in the reference: its value is the definition's, drawn in every
-/// reference) as the reference's attribute; any other is the reference's own attribute's, read there.
-fn through_reference(e: &Entity) -> Option<&'static str> {
-    match &e.kind {
-        EntityKind::AttDef(a) if a.constant && !a.invisible => Some("Attribute"),
+/// reference) as the reference's attribute, unless the reference carries an attribute of the same
+/// tag, which is drawn instead and read there; any other is the reference's own attribute's.
+fn through_reference(v: &Visit<'_>) -> Option<&'static str> {
+    match &v.e.kind {
+        EntityKind::AttDef(a)
+            if a.constant && !a.invisible && !v.parent.is_some_and(|i| i.attribs.iter().any(|r| r.tag.eq_ignore_ascii_case(&a.tag))) =>
+        {
+            Some("Attribute")
+        }
         _ => None,
     }
+}
+
+/// (WHIQ item 30) With blocks not expanded, the constant attribute values a block reference shows
+/// (its own attributes are among its [`text_items`]), in the reference's space, as the title block
+/// and the summary count them. Nothing when blocks are expanded: the walk meets them in the block.
+fn reference_constants(d: &Drawing, e: &Entity, expanded: bool) -> Vec<TextItem> {
+    let EntityKind::Insert(i) = &e.kind else { return vec![] };
+    let Some(b) = d.block(&i.block).filter(|_| !expanded) else { return vec![] };
+    let xf = Xf::ID.then_insert(i.insert, i.scale, i.rotation, b.base);
+    b.entities
+        .iter()
+        .filter_map(|x| match &x.kind {
+            EntityKind::AttDef(a) if a.constant && !a.invisible && !i.attribs.iter().any(|r| r.tag.eq_ignore_ascii_case(&a.tag)) => Some((
+                "Attribute",
+                a.text.value.clone(),
+                xf.apply(a.text.justify_point()),
+                a.text.height * xf.scale,
+                a.text.rotation + xf.rot,
+                a.text.style.clone(),
+                Some(a.tag.clone()),
+            )),
+            _ => None,
+        })
+        .collect()
 }
 
 /// (WHIQ item 30) The constant attributes of block `b` (tag, value) that reference `i` shows: one it
@@ -879,13 +911,13 @@ pub fn search(
                 if !flt.layer_ok(v.layer) {
                     return true;
                 }
-                for (ty, text, at, _, _, _, tag) in text_items(v.e) {
+                for (ty, text, at, _, _, _, tag) in text_items(v.e).into_iter().chain(reference_constants(d, v.e, flt.expand_blocks)) {
                     let at = v.xf.apply(at);
                     if !flt.at_ok(at) {
                         continue;
                     }
                     let ty = match ty {
-                        "AttDef" if !v.via.is_empty() => match through_reference(v.e) {
+                        "AttDef" if !v.via.is_empty() => match through_reference(v) {
                             Some(t) => t,
                             None => continue,
                         },

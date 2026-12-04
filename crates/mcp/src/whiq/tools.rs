@@ -3910,7 +3910,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// inspect section find is the CAD viewer's Find (the search tool it replaces): query is required, hits are paged.
     #[test]
     fn a_blocks_constant_attribute_is_read_in_each_reference() {
         // WHIQ item 30: a constant attribute (ATTDEF flag 2) has no attribute of its own in a
@@ -3955,7 +3954,10 @@ mod tests {
             col_spacing: 0.0,
             row_spacing: 0.0,
         };
+        // A second reference carries an attribute of the constant's tag: that is drawn, not the constant.
+        let other = Insert { insert: Vec3::new(100.0, 0.0, 0.0), attribs: vec![attdef("COMPANY", "OTHER CO", false)], ..ins.clone() };
         d.add(&cadcraft_engine::doc::Space::Model, Default::default(), EntityKind::Insert(ins)).unwrap();
+        d.add(&cadcraft_engine::doc::Space::Model, Default::default(), EntityKind::Insert(other)).unwrap();
         let dir = std::env::temp_dir().join(format!("cadcraft-const-attr-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("tb.dxf");
@@ -3969,13 +3971,22 @@ mod tests {
             .iter()
             .map(|t| (t["tag"].as_str().unwrap_or("").into(), t["text"].as_str().unwrap_or("").into()))
             .collect();
-        assert!(texts.contains(&("COMPANY".into(), "ACME BUILD".into())) && texts.contains(&("DWGNO".into(), "A-101".into())), "{r}");
+        let company: Vec<&str> = texts.iter().filter(|t| t.0 == "COMPANY").map(|t| t.1.as_str()).collect();
+        assert_eq!(company.len(), 2, "one COMPANY per reference: {r}");
+        assert!(company.contains(&"ACME BUILD") && company.contains(&"OTHER CO"), "{r}");
+        assert!(texts.contains(&("DWGNO".into(), "A-101".into())), "{r}");
         let r = e.call("inspect", &json!({"section": "find", "query": "acme"}), &c).unwrap().value;
-        assert_eq!(r["hits"].as_array().map(Vec::len), Some(1), "{r}");
+        assert_eq!(r["hits"].as_array().map(Vec::len), Some(1), "the constant shows in the first reference only: {r}");
+        // Blocks not expanded: each reference still lists what it shows, its constants included.
+        let r = e.call("inspect", &json!({"section": "text", "expand_blocks": false}), &c).unwrap().value;
+        let shown: Vec<&str> = r["texts"].as_array().unwrap().iter().filter(|t| t["tag"] == "COMPANY").filter_map(|t| t["text"].as_str()).collect();
+        assert_eq!(shown.len(), 2, "{r}");
+        assert!(shown.contains(&"ACME BUILD") && shown.contains(&"OTHER CO"), "{r}");
         let r = e.call("inspect", &json!({"section": "title_block"}), &c).unwrap().value;
         assert!(r.to_string().contains("\"COMPANY\":\"ACME BUILD\""), "{r}");
     }
 
+    /// inspect section find is the CAD viewer's Find (the search tool it replaces): query is required, hits are paged.
     #[test]
     fn inspect_find_finds_text() {
         let (mut e, c) = engine();
