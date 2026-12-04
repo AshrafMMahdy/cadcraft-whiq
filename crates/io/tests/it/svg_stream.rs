@@ -120,7 +120,11 @@ fn every_kind(n: usize) -> DisplayList {
         for q in pts {
             l.bounds.add(*q);
         }
-        if tris { l.tris.extend_from_slice(pts) } else { l.verts.extend_from_slice(pts) }
+        if tris {
+            l.tris.extend_from_slice(pts)
+        } else {
+            l.verts.extend_from_slice(pts)
+        }
         l.prims.push(DPrim { handle, color: rgb, aci7, lw, transparency, kind, start, len: pts.len() as u32 });
     };
     let v = Vec2::new;

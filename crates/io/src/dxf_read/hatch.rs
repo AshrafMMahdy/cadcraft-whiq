@@ -1,6 +1,8 @@
 use super::common::T;
 use super::{Color, EntityKind, Gradient, Handle, Hatch, HatchLoop, PolyVertex, Rgb, Spline, Tag, Vec2};
 
+mod chain;
+
 pub(super) fn hatch(tags: &[Tag], t: &T) -> Option<EntityKind> {
     let (origin, background) = hatch_xdata(tags);
     let pattern = t.s(2).unwrap_or_else(|| "SOLID".into());
@@ -82,20 +84,29 @@ fn edge_boundary(tags: &[Tag], index: &mut usize) -> Option<Vec<PolyVertex>> {
     seek_code(tags, index, 93);
     let count = crate::held_count(get(*index)?.i64(), 1_000_000, "io.hatch.edges", "edges of one hatch boundary");
     *index += 1;
-    let mut vertices = Vec::new();
+    // Every edge's points back to back, and where each edge's are: each edge is read on its own,
+    // then [`chain::chain`] joins them, so edges stored out of order or end to start make the
+    // outline they draw (upstream 02ea1d1c, 3da5c2c3, 36488186; WHIQ item 30).
+    let (mut points, mut edges) = (Vec::new(), Vec::new());
+    let mut edge = Vec::new();
     for _ in 0..count {
         seek_code(tags, index, 72);
         let kind = get(*index)?.i64();
         *index += 1;
         match kind {
-            1 => line_edge(tags, index, &mut vertices),
-            2 => circular_edge(tags, index, &mut vertices),
-            3 => elliptic_edge(tags, index, &mut vertices),
-            4 => spline_edge(tags, index, &mut vertices),
+            1 => line_edge(tags, index, &mut edge),
+            2 => circular_edge(tags, index, &mut edge),
+            3 => elliptic_edge(tags, index, &mut edge),
+            4 => spline_edge(tags, index, &mut edge),
             _ => {}
         }
+        if !edge.is_empty() {
+            let start = points.len();
+            points.append(&mut edge);
+            edges.push(start..points.len());
+        }
     }
-    Some(vertices)
+    Some(chain::chain(&points, &edges))
 }
 
 fn edge_value(tags: &[Tag], index: usize) -> f64 {
@@ -175,7 +186,11 @@ fn spline_edge(tags: &[Tag], index: &mut usize, vertices: &mut Vec<PolyVertex>) 
     let mut degree = 3;
     let (mut knot_count, mut control_count) = (0, 0);
     while let Some(tag) = get(*index).filter(|tag| matches!(tag.code, 94 | 73 | 74 | 95 | 96)) {
-        let count = if tag.code == 94 { 0 } else { crate::held_count(tag.i64(), 100_000, "io.hatch.spline_counts", "knots or control points of one hatch spline edge") };
+        let count = if tag.code == 94 {
+            0
+        } else {
+            crate::held_count(tag.i64(), 100_000, "io.hatch.spline_counts", "knots or control points of one hatch spline edge")
+        };
         match tag.code {
             94 => degree = crate::held_degree(tag.i64()), // (AutoCAD's highest spline degree, as the SPLINE reader: item 26, D4)
             95 => knot_count = count,
@@ -233,7 +248,12 @@ fn boundary_sources(tags: &[Tag], index: &mut usize) -> Vec<Handle> {
         if get(*index).is_none_or(|tag| tag.code != 97) {
             break;
         }
-        let count = crate::held_count(get(*index).map(Tag::i64).unwrap_or(0), MAX_HATCH_SOURCES, "io.hatch.sources", "boundary objects of one hatch loop (its associativity)");
+        let count = crate::held_count(
+            get(*index).map(Tag::i64).unwrap_or(0),
+            MAX_HATCH_SOURCES,
+            "io.hatch.sources",
+            "boundary objects of one hatch loop (its associativity)",
+        );
         *index += 1;
         if get(*index).is_some_and(|tag| !matches!(tag.code, 330 | 92 | 75)) {
             continue;
