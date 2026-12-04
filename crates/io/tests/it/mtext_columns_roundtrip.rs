@@ -242,6 +242,7 @@ fn markers_inside_an_application_group_do_not_end_the_entity_groups() {
     let Some((common, _)) = entity_from_groups("LINE", &tags) else { panic!("LINE was not read") };
     assert_eq!(common.layer, "Walls");
     assert_eq!(common.color, cadcraft_color::Color::from_aci(3));
+}
 
 // ---- #2248: R2018 embedded column object ----
 
