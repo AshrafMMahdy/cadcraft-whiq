@@ -3152,6 +3152,7 @@ mod tests {
                 let dim = Dimension {
                     kind: cadcraft_engine::doc::DimKind::Linear { rotation: 0.0 },
                     defpt: Vec3::new(at, 2.0, 0.0),
+                    insertion_point: Vec3::ZERO,
                     text_mid: Vec3::ZERO,
                     p13: Vec3::new(at, 0.0, 0.0),
                     p14: Vec3::new(at + 10.0, 0.0, 0.0),
