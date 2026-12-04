@@ -3910,6 +3910,71 @@ mod tests {
 
     /// inspect section find is the CAD viewer's Find (the search tool it replaces): query is required, hits are paged.
     #[test]
+    fn a_blocks_constant_attribute_is_read_in_each_reference() {
+        // WHIQ item 30: a constant attribute (ATTDEF flag 2) has no attribute of its own in a
+        // reference, so `inspect text`, `find` and the title block left its value out.
+        use cadcraft_engine::doc::{Attrib, Block, Drawing, Entity, EntityKind, HAlign, Handle, Insert, Text, VAlign};
+        use cadcraft_engine::geom::Vec3;
+        let text = |value: &str| Text {
+            insert: Vec3::new(1.0, 1.0, 0.0),
+            align_pt: None,
+            height: 2.5,
+            value: value.into(),
+            rotation: 0.0,
+            width_factor: 1.0,
+            oblique: 0.0,
+            style: "Standard".into(),
+            halign: HAlign::Left,
+            valign: VAlign::Baseline,
+        };
+        let attdef = |tag: &str, value: &str, constant: bool| Attrib {
+            tag: tag.into(),
+            text: text(value),
+            invisible: false,
+            constant,
+            prompt: String::new(),
+            props: Default::default(),
+            multiline: None,
+            modes: Default::default(),
+        };
+        let mut d = Drawing::new_imperial();
+        let mut b = Block::new("TB");
+        b.entities.push(Entity::new(Handle(0x50), EntityKind::AttDef(attdef("COMPANY", "ACME BUILD", true))));
+        b.entities.push(Entity::new(Handle(0x51), EntityKind::AttDef(attdef("DWGNO", "", false))));
+        d.blocks.insert("TB".into(), std::sync::Arc::new(b));
+        let ins = Insert {
+            block: "TB".into(),
+            insert: Vec3::ZERO,
+            scale: Vec3::new(1.0, 1.0, 1.0),
+            rotation: 0.0,
+            attribs: vec![attdef("DWGNO", "A-101", false)],
+            cols: 1,
+            rows: 1,
+            col_spacing: 0.0,
+            row_spacing: 0.0,
+        };
+        d.add(&cadcraft_engine::doc::Space::Model, Default::default(), EntityKind::Insert(ins)).unwrap();
+        let dir = std::env::temp_dir().join(format!("cadcraft-const-attr-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tb.dxf");
+        std::fs::write(&path, cadcraft_io::write_dxf(&d)).unwrap();
+        let (mut e, c) = engine();
+        e.call("open", &json!({"path": path.to_str().unwrap()}), &c).unwrap();
+        let r = e.call("inspect", &json!({"section": "text"}), &c).unwrap().value;
+        let texts: Vec<(String, String)> = r["texts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| (t["tag"].as_str().unwrap_or("").into(), t["text"].as_str().unwrap_or("").into()))
+            .collect();
+        assert!(texts.contains(&("COMPANY".into(), "ACME BUILD".into())) && texts.contains(&("DWGNO".into(), "A-101".into())), "{r}");
+        let r = e.call("inspect", &json!({"section": "find", "query": "acme"}), &c).unwrap().value;
+        assert_eq!(r["hits"].as_array().map(Vec::len), Some(1), "{r}");
+        let r = e.call("inspect", &json!({"section": "title_block"}), &c).unwrap().value;
+        assert!(r.to_string().contains("\"COMPANY\":\"ACME BUILD\""), "{r}");
+    }
+
+    #[test]
     fn inspect_find_finds_text() {
         let (mut e, c) = engine();
         batch(&mut e, &c, json!({"commands": [{"command": "text", "params": {"at": [0, 0], "text": "FIRE EXIT", "height": 2}}, {"command": "text", "params": {"at": [0, 9], "text": "Stair", "height": 2}}]})).unwrap();

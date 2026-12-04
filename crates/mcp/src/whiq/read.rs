@@ -329,11 +329,16 @@ fn each_text(d: &Drawing, sp: &[(String, Space)], flt: &Filter, ctx: &Ctx, f: &m
                 if text.trim().is_empty() || !flt.layer_ok(v.layer) || !flt.at_ok(at) || !flt.text_ok(&text) {
                     continue;
                 }
+                // An attribute definition inside a referenced block shows as the reference's attribute
+                // (a constant one has none: it reads as the reference's attribute here).
+                let ty = match ty {
+                    "AttDef" if !v.via.is_empty() => match through_reference(v.e) {
+                        Some(t) => t,
+                        None => continue,
+                    },
+                    t => t,
+                };
                 if flt.types.as_ref().is_some_and(|t| !t.iter().any(|x| x.eq_ignore_ascii_case(ty))) {
-                    continue;
-                }
-                // An attribute definition inside a referenced block shows as the reference's attribute.
-                if ty == "AttDef" && !v.via.is_empty() {
                     continue;
                 }
                 f(v, ty, text.trim(), at, h, rot, &style, tag.as_deref());
@@ -345,6 +350,24 @@ fn each_text(d: &Drawing, sp: &[(String, Space)], flt: &Filter, ctx: &Ctx, f: &m
 }
 
 pub type TextItem = (&'static str, String, Vec2, f64, f64, String, Option<String>);
+
+/// (WHIQ item 30) How an attribute definition seen through a block reference reads: a constant one
+/// (no attribute of its own in the reference: its value is the definition's, drawn in every
+/// reference) as the reference's attribute; any other is the reference's own attribute's, read there.
+fn through_reference(e: &Entity) -> Option<&'static str> {
+    match &e.kind {
+        EntityKind::AttDef(a) if a.constant && !a.invisible => Some("Attribute"),
+        _ => None,
+    }
+}
+
+/// (WHIQ item 30) The constant attributes of block `b` (tag, value): each reference shows them.
+fn constant_attributes(b: &cadcraft_engine::doc::Block) -> impl Iterator<Item = (&str, &str)> {
+    b.entities.iter().filter_map(|x| match &x.kind {
+        EntityKind::AttDef(a) if a.constant && !a.invisible => Some((a.tag.as_str(), a.text.value.as_str())),
+        _ => None,
+    })
+}
 
 pub fn text_items(e: &Entity) -> Vec<TextItem> {
     match &e.kind {
@@ -484,14 +507,16 @@ pub fn title_blocks(d: &Drawing, sp: &[(String, Space)], ctx: &Ctx) -> Result<Va
                         score += 2;
                     }
                     let mut attrs = Map::new();
-                    for a in &i.attribs {
-                        let tag = a.tag.to_ascii_uppercase();
-                        if TB_TAGS.iter().any(|w| tag.contains(w)) {
+                    // the reference's attributes, and its block's constant ones (WHIQ item 30: those were missing)
+                    let constants: Vec<(&str, &str)> = block.map(|b| constant_attributes(b).collect()).unwrap_or_default();
+                    for (tag, value) in i.attribs.iter().map(|a| (a.tag.as_str(), a.text.value.as_str())).chain(constants.iter().copied()) {
+                        let upper = tag.to_ascii_uppercase();
+                        if TB_TAGS.iter().any(|w| upper.contains(w)) {
                             score += 1;
                         }
-                        attrs.insert(a.tag.clone(), json!(a.text.value));
+                        attrs.insert(tag.to_string(), json!(value));
                     }
-                    if i.attribs.len() >= 4 {
+                    if i.attribs.len() + constants.len() >= 4 {
                         score += 1;
                     }
                     let mut fixed = Vec::new();
@@ -691,7 +716,7 @@ pub fn summary(doc: &Doc, ctx: &Ctx) -> Result<Value, ToolError> {
             for e in st.iter() {
                 match &e.kind {
                     EntityKind::Text(_) | EntityKind::MText(_) | EntityKind::MLeader(_) => texts_n += 1,
-                    EntityKind::Insert(i) => texts_n += i.attribs.len(),
+                    EntityKind::Insert(i) => texts_n += i.attribs.len() + d.block(&i.block).map_or(0, |b| constant_attributes(b).count()),
                     EntityKind::Dimension(_) => dims_n += 1,
                     _ => {}
                 }
@@ -853,9 +878,16 @@ pub fn search(
                 }
                 for (ty, text, at, _, _, _, tag) in text_items(v.e) {
                     let at = v.xf.apply(at);
-                    if !flt.at_ok(at) || (ty == "AttDef" && !v.via.is_empty()) {
+                    if !flt.at_ok(at) {
                         continue;
                     }
+                    let ty = match ty {
+                        "AttDef" if !v.via.is_empty() => match through_reference(v.e) {
+                            Some(t) => t,
+                            None => continue,
+                        },
+                        t => t,
+                    };
                     let is_attr = ty == "Attribute" || ty == "AttDef";
                     let value_hit = hit(&text) && (if is_attr { want("attribute") } else { want("text") });
                     let tag_hit = is_attr && want("tag") && tag.as_deref().is_some_and(&hit);

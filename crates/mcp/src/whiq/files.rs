@@ -51,6 +51,52 @@ fn real(p: &Path) -> PathBuf {
     }
 }
 
+/// (WHIQ item 30) The text of a Windows path for comparing it without touching the disk or the
+/// network: separators as `\`, the verbatim and device forms (`\\?\UNC\srv\share`, `\\?\C:\`,
+/// `\\.\UNC\…`) as their plain ones, `.` and `..` resolved (never above a share or a drive), in
+/// lower case (Windows names are not case-sensitive).
+fn windows_key(p: &str) -> String {
+    let s = p.trim().replace('/', "\\");
+    let s = if let Some(r) = s.strip_prefix(r"\\?\UNC\").or_else(|| s.strip_prefix(r"\\.\UNC\")) {
+        format!(r"\\{r}")
+    } else if let Some(r) = s.strip_prefix(r"\\?\").or_else(|| s.strip_prefix(r"\\.\")) {
+        r.to_string()
+    } else {
+        s
+    };
+    let unc = s.starts_with(r"\\");
+    let body = if unc { &s[2..] } else { &s[..] };
+    // A share (server and share name) or a drive is the top: `..` does not go above it.
+    let fixed = if unc { 2 } else { 1 };
+    let mut parts: Vec<&str> = Vec::new();
+    for (i, c) in body.split('\\').enumerate() {
+        match c {
+            "" | "." if i >= fixed => {}
+            ".." if i >= fixed => {
+                if parts.len() > fixed {
+                    parts.pop();
+                }
+            }
+            c => parts.push(c),
+        }
+    }
+    let joined = parts.join("\\");
+    if unc { format!(r"\\{joined}") } else { joined }.to_lowercase()
+}
+
+/// (WHIQ item 30) Whether `candidate` is a Windows network path (`\\server\share\…`) outside
+/// every root in `roots`. Resolving such a path, even only to check it, makes Windows connect to
+/// that server and offer the user's credentials, so one outside the roots is refused before
+/// anything touches it; one inside a root (a root on a share) is resolved as any other.
+fn network_outside(candidate: &str, roots: &[&Path]) -> bool {
+    let key = windows_key(candidate);
+    key.starts_with(r"\\")
+        && !roots.iter().any(|r| {
+            let root = windows_key(&r.to_string_lossy());
+            !root.is_empty() && (key == root || key.starts_with(&format!("{}\\", root.trim_end_matches('\\'))))
+        })
+}
+
 impl Roots {
     fn canon(root: &Option<PathBuf>) -> Option<PathBuf> {
         root.as_ref().map(|r| real(r))
@@ -95,7 +141,15 @@ impl Roots {
         }
         let mut first_ok = None;
         let mut escaped = false;
+        let raw_roots: Vec<&Path> = match access {
+            Access::Read => [&self.read, &self.write].into_iter().flatten().map(PathBuf::as_path).collect(),
+            Access::Write => self.write.iter().map(PathBuf::as_path).collect(),
+        };
         for c in &candidates {
+            if cfg!(windows) && !unrestricted && network_outside(&c.to_string_lossy(), &raw_roots) {
+                escaped = true;
+                continue;
+            }
             let r = real(c);
             if unrestricted || allowed.iter().any(|a| r.starts_with(a)) {
                 if access == Access::Write || r.exists() {
@@ -311,6 +365,23 @@ mod tests {
         std::fs::create_dir_all(d.join("in")).unwrap();
         std::fs::create_dir_all(d.join("out")).unwrap();
         d
+    }
+
+    #[test]
+    fn a_network_path_outside_the_roots_is_told_without_touching_it() {
+        // WHIQ item 30: on Windows a `\\server\share` path was resolved (Windows connects and offers
+        // the user's credentials) before the folder check refused it.
+        let roots = [Path::new(r"C:\Work\in"), Path::new(r"\\nas\projects\out")];
+        for p in
+            [r"\\evil\share\a.dwg", r"\\?\UNC\evil\share\a.dwg", r"//evil/share/a.dwg", r"\\nas\other\a.dwg", r"\\nas\projects\out\..\..\x\a.dwg"]
+        {
+            assert!(network_outside(p, &roots), "{p}");
+        }
+        for p in [r"\\NAS\Projects\out\a.dwg", r"\\?\UNC\nas\projects\out\sub\..\a.dwg", r"C:\Work\in\a.dwg", r"D:\x.dwg", "a.dwg"] {
+            assert!(!network_outside(p, &roots), "{p}");
+        }
+        assert_eq!(windows_key(r"\\?\UNC\Srv\Share\a\.\b\..\c"), r"\\srv\share\a\c");
+        assert_eq!(windows_key(r"\\srv\share\..\..\x"), r"\\srv\share\x", "never above the share");
     }
 
     #[test]
