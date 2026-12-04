@@ -873,6 +873,8 @@ pub fn layouts(d: &Drawing) -> Vec<Value> {
                         EntityKind::Viewport(vp) => Some(json!({
                             "handle": e.handle.hex(), "id": vp.id, "center": pt(vp.center.xy()), "width": round(vp.width, 6), "height": round(vp.height, 6),
                             "view_center": pt(vp.view_center), "view_height": round(vp.view_height, 6),
+                            // (item 30) the view's twist, degrees: the model is turned by it on the sheet
+                            "twist": round(vp.view_twist().to_degrees(), 6),
                             "scale": if vp.view_height.abs() > 1e-12 { round(vp.height / vp.view_height, 9) } else { 0.0 },
                             "on": vp.on, "locked": vp.locked, "frozen_layers": vp.frozen_layers, "layer": e.common.layer,
                         })),

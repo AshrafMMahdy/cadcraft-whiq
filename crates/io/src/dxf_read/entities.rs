@@ -710,5 +710,6 @@ pub(crate) fn take_clamped_arrays() -> usize {
 /// A VIEWPORT's view twist (group 51, degrees) in radians, 0 to a full turn; 0 when absent or not
 /// finite (upstream 212f6cc9; WHIQ item 30).
 fn view_twist(t: &T) -> f64 {
-    t.f(51).filter(|a| a.is_finite()).map_or(0.0, |a| a.rem_euclid(360.0).to_radians())
+    // Within one turn as a radian (upstream 162cc479): -1e-20 degrees read as 2π and wrote back as 360.
+    t.f(51).map_or(0.0, |a| cadcraft_geom::norm_angle(a.to_radians()))
 }

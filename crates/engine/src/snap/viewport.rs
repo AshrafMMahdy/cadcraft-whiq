@@ -53,6 +53,12 @@ impl<'a> Projection<'a> {
         self.viewport.paper_to_model(point)
     }
 
+    /// Whether a model point falls on the viewport itself (not only in the box round it as the
+    /// model sees it, which is larger when the viewport is twisted).
+    pub fn shows(&self, model_point: Vec2) -> bool {
+        self.model_clip.contains(model_point) && self.paper_clip.contains(self.to_paper(model_point))
+    }
+
     fn to_paper(&self, point: Vec2) -> Vec2 {
         self.viewport.model_to_paper(point)
     }
@@ -78,7 +84,9 @@ impl<'a> Projection<'a> {
                     if !(center.is_finite() && radius.is_finite() && radius > 0.0) {
                         return None;
                     }
-                    SnapCurve::Arc { center, radius, start, end }
+                    // The arc turns on the sheet with the viewport's twist (upstream 457fc231).
+                    let twist = self.viewport.view_twist();
+                    SnapCurve::Arc { center, radius, start: start + twist, end: end + twist }
                 }
                 SnapCurve::Line { a, b } => {
                     let (a, b) = (self.to_paper(a), self.to_paper(b));

@@ -1,3 +1,4 @@
+mod view_centre_twist;
 mod viewport_twist_roundtrip;
 mod acad_interop;
 #[cfg(not(target_arch = "wasm32"))]

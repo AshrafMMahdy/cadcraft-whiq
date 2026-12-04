@@ -257,6 +257,10 @@ pub(crate) fn osnap_with_neighborhood(
         if !model_cursor.is_finite() || !(model_aperture.is_finite() && model_aperture > 0.0) || model_base.is_some_and(|p| !p.is_finite()) {
             continue;
         }
+        // On the viewport itself, not only in the box round it as the model sees it: that box is
+        // larger when the viewport is twisted, and a snap in it can fall off the viewport, which hid
+        // the next best snap that is on it (upstream 0314c8bf).
+        let on_view = |p: Vec2| view.shows(p);
         let hit = osnap_in(
             d,
             &model,
@@ -267,7 +271,7 @@ pub(crate) fn osnap_with_neighborhood(
             model_base,
             deferred,
             &view.viewport.frozen_layers,
-            Some(view.model_clip),
+            Some(&on_view),
         )
         .and_then(|h| view.hit(h));
         if let Some(hit) = hit
@@ -290,7 +294,7 @@ fn osnap_in(
     base: Option<Vec2>,
     deferred: bool,
     frozen: &[String],
-    clip: Option<Bounds2>,
+    clip: Option<&dyn Fn(Vec2) -> bool>,
 ) -> Option<SnapHit> {
     osnap_in_with_prims(d, space, ix, cursor, aperture, osmode, base, deferred, frozen, clip).and_then(|(hit, _)| hit)
 }
@@ -306,7 +310,7 @@ fn osnap_in_with_prims(
     base: Option<Vec2>,
     deferred: bool,
     frozen: &[String],
-    clip: Option<Bounds2>,
+    clip: Option<&dyn Fn(Vec2) -> bool>,
 ) -> Option<(Option<SnapHit>, Vec<Prim>)> {
     let (mut cands, near_prims) = gather_in(d, space, ix, cursor, aperture, osmode, frozen)?;
     // Intersections between nearby primitives; Apparent Intersection also where their extensions
@@ -468,7 +472,7 @@ fn finish(
     osmode: u32,
     base: Option<Vec2>,
     deferred: bool,
-    clip: Option<Bounds2>,
+    clip: Option<&dyn Fn(Vec2) -> bool>,
 ) -> Option<SnapHit> {
     // Perpendicular / tangent from the base point.
     if let Some(bp) = base {
@@ -506,7 +510,7 @@ fn finish(
             }
         }
     }
-    let visible = |p: Vec2| p.is_finite() && clip.is_none_or(|c| c.contains(p));
+    let visible = |p: Vec2| p.is_finite() && clip.is_none_or(|c| c(p));
     let best = cands.iter().filter(|(_, p)| visible(*p) && p.dist(cursor) <= aperture).min_by(|a, b| {
         // Prefer more specific modes when nearly equidistant.
         let da = snap_score(a.0, a.1, cursor, aperture);
@@ -703,19 +707,7 @@ impl Sink<'_> {
     fn dimension(&mut self, d: &Drawing, dm: &cadcraft_doc::Dimension, budget: &mut usize, frozen: &[String]) {
         match dm.block.as_ref().and_then(|n| d.block(n)) {
             Some(blk) => {
-                // The block holds world geometry: a reference at its own base point places it as is.
-                let ins = Insert {
-                    block: blk.name.clone(),
-                    insert: blk.base,
-                    scale: cadcraft_geom::Vec3::new(1.0, 1.0, 1.0),
-                    rotation: 0.0,
-                    attribs: Vec::new(),
-                    cols: 1,
-                    rows: 1,
-                    col_spacing: 0.0,
-                    row_spacing: 0.0,
-                };
-                block_leaves(d, &ins, &Mat3::IDENTITY, 0, budget, frozen, &mut |k, m| self.object(k, Some(m)));
+                block_leaves(d, &dimension_reference(blk, dm), &Mat3::IDENTITY, 0, budget, frozen, &mut |k, m| self.object(k, Some(m)));
             }
             None => {
                 let g = cadcraft_render::dimension_in(d, dm);
@@ -792,10 +784,31 @@ fn block_leaves(d: &Drawing, ins: &Insert, m: &Mat3, depth: usize, budget: &mut 
                 match &be.kind {
                     EntityKind::AttDef(_) => {}
                     EntityKind::Insert(inner) => block_leaves(d, inner, &mm, depth + 1, budget, frozen, f),
+                    // A dimension draws its block, as at the top level (upstream 8c2852fd).
+                    EntityKind::Dimension(dm) if let Some(blk) = dm.block.as_ref().and_then(|n| d.block(n)) => {
+                        block_leaves(d, &dimension_reference(blk, dm), &mm, depth + 1, budget, frozen, f);
+                    }
                     k => f(k, &mm),
                 }
             }
         }
+    }
+}
+
+/// The reference that places a dimension's block as the renderer draws it: the block holds world
+/// geometry, moved by the insertion point (DXF group 12, which an older AutoCAD sets for a moved
+/// dimension; #2634; upstream 8c2852fd).
+fn dimension_reference(blk: &cadcraft_doc::Block, dm: &cadcraft_doc::Dimension) -> Insert {
+    Insert {
+        block: blk.name.clone(),
+        insert: blk.base + dm.insertion_point,
+        scale: cadcraft_geom::Vec3::new(1.0, 1.0, 1.0),
+        rotation: 0.0,
+        attribs: Vec::new(),
+        cols: 1,
+        rows: 1,
+        col_spacing: 0.0,
+        row_spacing: 0.0,
     }
 }
 
@@ -875,7 +888,7 @@ fn xform_ellipse(e: &Ellipse, m: &Mat3) -> Ellipse {
 }
 
 /// The nearest deferred tangent/perpendicular within `aperture` of `cursor`.
-fn deferred_hit(prims: &[Prim], cursor: Vec2, aperture: f64, osmode: u32, clip: Option<Bounds2>) -> Option<SnapHit> {
+fn deferred_hit(prims: &[Prim], cursor: Vec2, aperture: f64, osmode: u32, clip: Option<&dyn Fn(Vec2) -> bool>) -> Option<SnapHit> {
     let mut best: Option<(f64, SnapHit)> = None;
     for p in prims {
         let curve = match p {
@@ -906,7 +919,7 @@ fn deferred_hit(prims: &[Prim], cursor: Vec2, aperture: f64, osmode: u32, clip: 
             _ => continue,
         };
         let dd = at.dist(cursor);
-        if at.is_finite() && clip.is_none_or(|c| c.contains(at)) && dd <= aperture && best.is_none_or(|(bd, _)| dd < bd) {
+        if at.is_finite() && clip.is_none_or(|c| c(at)) && dd <= aperture && best.is_none_or(|(bd, _)| dd < bd) {
             best = Some((dd, SnapHit { point: at, mode: m, name, viewport: None, deferred: Some(Deferred { mode: m, curve, at }) }));
         }
     }

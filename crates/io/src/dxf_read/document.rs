@@ -258,7 +258,8 @@ pub(super) fn outside_sections(tags: &[Tag]) -> usize {
     let mut inside = false;
     let mut n = 0usize;
     for t in tags.iter().filter(|t| t.code == 0) {
-        match t.str().as_str() {
+        // As the section reader takes them: a marker padded with spaces is the marker (#1025).
+        match t.str().trim() {
             "SECTION" => inside = true,
             "ENDSEC" => inside = false,
             "EOF" => {}

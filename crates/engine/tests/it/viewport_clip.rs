@@ -241,3 +241,30 @@ fn polygonal_viewport_menu_item_asks_for_points() {
     s.execute("mview.polygonal", &json!({"points": [[120, 10], [200, 10], [160, 80]]})).unwrap();
     assert_eq!(layout_viewports(&s).len(), 2);
 }
+
+/// WHIQ item 30 (review): VPCLIP of a twisted viewport keeps the model where it was on the sheet;
+/// the new view centre is the model point under the clip's centre, through the twist (upstream
+/// 212f6cc9). It was moved by the untwisted offset, so the model jumped on the sheet.
+#[test]
+fn vpclip_of_a_twisted_viewport_keeps_the_model_in_place() {
+    let mut s = session();
+    let r = s.execute("mview", &json!({"p1": [0, 0], "p2": [200, 100]})).unwrap();
+    let vh = r["viewports"][0].as_str().unwrap().to_string();
+    s.execute("viewport.set", &json!({"handle": vh, "scale": 1, "center": [100, 50]})).unwrap();
+    let h = layout_viewports(&s).into_iter().find(|(x, _)| x.hex() == vh).unwrap().0;
+    s.doc_mut()
+        .unwrap()
+        .modify_entity(h, |e| {
+            if let EntityKind::Viewport(v) = &mut e.kind {
+                v.twist = std::f64::consts::FRAC_PI_2;
+            }
+        })
+        .unwrap();
+    let before = viewport(&s, &vh);
+    s.execute("vpclip", &json!({"handle": vh, "points": [[120, 20], [180, 20], [150, 90]]})).unwrap();
+    let after = viewport(&s, &vh);
+    for m in [Vec2::ZERO, Vec2::new(50.0, 50.0), Vec2::new(30.0, 70.0)] {
+        let (a, b) = (before.model_to_paper(m), after.model_to_paper(m));
+        assert!(a.near(b, 1e-9), "the model stays put on the sheet: {m:?} was at {a:?}, now {b:?}");
+    }
+}
