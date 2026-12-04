@@ -361,10 +361,13 @@ fn through_reference(e: &Entity) -> Option<&'static str> {
     }
 }
 
-/// (WHIQ item 30) The constant attributes of block `b` (tag, value): each reference shows them.
-fn constant_attributes(b: &cadcraft_engine::doc::Block) -> impl Iterator<Item = (&str, &str)> {
-    b.entities.iter().filter_map(|x| match &x.kind {
-        EntityKind::AttDef(a) if a.constant && !a.invisible => Some((a.tag.as_str(), a.text.value.as_str())),
+/// (WHIQ item 30) The constant attributes of block `b` (tag, value) that reference `i` shows: one it
+/// carries an attribute of the same tag for shows that attribute instead (as the drawing does).
+fn constant_attributes<'b>(b: &'b cadcraft_engine::doc::Block, i: &'b cadcraft_engine::doc::Insert) -> impl Iterator<Item = (&'b str, &'b str)> {
+    b.entities.iter().filter_map(move |x| match &x.kind {
+        EntityKind::AttDef(a) if a.constant && !a.invisible && !i.attribs.iter().any(|r| r.tag.eq_ignore_ascii_case(&a.tag)) => {
+            Some((a.tag.as_str(), a.text.value.as_str()))
+        }
         _ => None,
     })
 }
@@ -508,7 +511,7 @@ pub fn title_blocks(d: &Drawing, sp: &[(String, Space)], ctx: &Ctx) -> Result<Va
                     }
                     let mut attrs = Map::new();
                     // the reference's attributes, and its block's constant ones (WHIQ item 30: those were missing)
-                    let constants: Vec<(&str, &str)> = block.map(|b| constant_attributes(b).collect()).unwrap_or_default();
+                    let constants: Vec<(&str, &str)> = block.map(|b| constant_attributes(b, i).collect()).unwrap_or_default();
                     for (tag, value) in i.attribs.iter().map(|a| (a.tag.as_str(), a.text.value.as_str())).chain(constants.iter().copied()) {
                         let upper = tag.to_ascii_uppercase();
                         if TB_TAGS.iter().any(|w| upper.contains(w)) {
@@ -716,7 +719,7 @@ pub fn summary(doc: &Doc, ctx: &Ctx) -> Result<Value, ToolError> {
             for e in st.iter() {
                 match &e.kind {
                     EntityKind::Text(_) | EntityKind::MText(_) | EntityKind::MLeader(_) => texts_n += 1,
-                    EntityKind::Insert(i) => texts_n += i.attribs.len() + d.block(&i.block).map_or(0, |b| constant_attributes(b).count()),
+                    EntityKind::Insert(i) => texts_n += i.attribs.len() + d.block(&i.block).map_or(0, |b| constant_attributes(b, i).count()),
                     EntityKind::Dimension(_) => dims_n += 1,
                     _ => {}
                 }

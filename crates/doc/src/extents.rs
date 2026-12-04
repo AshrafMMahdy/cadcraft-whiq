@@ -70,16 +70,6 @@ fn attrib_layer<'a>(d: &'a Drawing, ins: &crate::Insert, a: &'a crate::Attrib) -
     })
 }
 
-/// The bounds of `be` as a block reference draws it (at `depth`): nothing for what it doesn't
-/// draw, the value of a visible constant attribute definition.
-fn insert_part_bounds<'a>(d: &'a Drawing, be: &Entity, depth: usize, blocks: &mut HashMap<(&'a str, usize), Bounds2>, off_counts: bool) -> Bounds2 {
-    match &be.kind {
-        EntityKind::AttDef(a) if a.constant && !a.invisible && be.common.visible && layer_counts(d, &be.common.layer, off_counts) => constant_box(a),
-        _ if in_block_visible(d, be, off_counts) => bounds_in(d, be, depth, blocks, off_counts),
-        _ => Bounds2::EMPTY,
-    }
-}
-
 /// The box of a constant attribute definition's value, as a block reference draws it.
 fn constant_box(a: &crate::Attrib) -> Bounds2 {
     match a.multiline_text() {
@@ -214,13 +204,31 @@ fn bounds_in<'a>(d: &'a Drawing, e: &Entity, depth: usize, blocks: &mut HashMap<
                     Some(b) => *b,
                     None => {
                         let mut inner = Bounds2::EMPTY;
-                        for be in blk.entities.iter() {
-                            inner = inner.union(&insert_part_bounds(d, be, depth + 1, blocks, off_counts));
+                        for be in blk.entities.iter().filter(|be| in_block_visible(d, be, off_counts)) {
+                            inner = inner.union(&bounds_in(d, be, depth + 1, blocks, off_counts));
                         }
                         blocks.insert((blk.name.as_str(), depth), inner);
                         inner
                     }
                 };
+                // The block's constant attribute values, as this reference draws them (upstream #3413 and its
+                // follow-ups): per reference, since one it carries an attribute for draws that attribute
+                // instead, and ATTMODE decides as for the drawing (0 none, 1 the visible ones, 2 all).
+                let attmode = d.header.i64("ATTMODE", 1);
+                let constants = blk.entities.iter().fold(Bounds2::EMPTY, |acc, be| match &be.kind {
+                    EntityKind::AttDef(a)
+                        if a.constant
+                            && attmode != 0
+                            && (!a.invisible || attmode == 2)
+                            && be.common.visible
+                            && layer_counts(d, &be.common.layer, off_counts)
+                            && !ins.attribs.iter().any(|r| r.tag.eq_ignore_ascii_case(&a.tag)) =>
+                    {
+                        acc.union(&constant_box(a))
+                    }
+                    _ => acc,
+                });
+                let inner = inner.union(&constants);
                 b = if inner.is_empty() { Bounds2::EMPTY } else { Bounds2::from_points(inner.corners().map(|c| m.apply(c))) };
                 if ins.cols > 1 || ins.rows > 1 {
                     let off =
