@@ -56,8 +56,9 @@ fn real(p: &Path) -> PathBuf {
 /// `\\.\UNC\…`) as their plain ones, `.` and `..` resolved (never above a share or a drive), in
 /// lower case (Windows names are not case-sensitive).
 fn windows_key(p: &str) -> String {
-    let s = p.trim().replace('/', "\\");
-    let s = if let Some(r) = s.strip_prefix(r"\\?\UNC\").or_else(|| s.strip_prefix(r"\\.\UNC\")) {
+    // Lower case first: Windows takes `\\?\unc\` as `\\?\UNC\` (the object manager ignores case).
+    let s = p.trim().replace('/', "\\").to_lowercase();
+    let s = if let Some(r) = s.strip_prefix(r"\\?\unc\").or_else(|| s.strip_prefix(r"\\.\unc\")) {
         format!(r"\\{r}")
     } else if let Some(r) = s.strip_prefix(r"\\?\").or_else(|| s.strip_prefix(r"\\.\")) {
         r.to_string()
@@ -81,7 +82,7 @@ fn windows_key(p: &str) -> String {
         }
     }
     let joined = parts.join("\\");
-    if unc { format!(r"\\{joined}") } else { joined }.to_lowercase()
+    if unc { format!(r"\\{joined}") } else { joined }
 }
 
 /// (WHIQ item 30) Whether `candidate` is a Windows network path (`\\server\share\…`) outside
@@ -89,6 +90,15 @@ fn windows_key(p: &str) -> String {
 /// that server and offer the user's credentials, so one outside the roots is refused before
 /// anything touches it; one inside a root (a root on a share) is resolved as any other.
 fn network_outside(candidate: &str, roots: &[&Path]) -> bool {
+    // What the path names is told as the documents' own paths are (`craft_docpath`): a device or
+    // object-manager path (`\\.\pipe\…`, `\??\UNC\…`, `\\?\GLOBALROOT\Device\Mup\…`) is never a
+    // file in a root and is refused as well, untouched.
+    match craft_docpath::classify(candidate) {
+        craft_docpath::PathKind::Device => return true,
+        // (A share path that climbs above its share is "invalid" there: it is still a share path.)
+        craft_docpath::PathKind::Network | craft_docpath::PathKind::Invalid => {}
+        craft_docpath::PathKind::Local | craft_docpath::PathKind::Url => return false,
+    }
     let key = windows_key(candidate);
     key.starts_with(r"\\")
         && !roots.iter().any(|r| {
@@ -372,12 +382,30 @@ mod tests {
         // WHIQ item 30: on Windows a `\\server\share` path was resolved (Windows connects and offers
         // the user's credentials) before the folder check refused it.
         let roots = [Path::new(r"C:\Work\in"), Path::new(r"\\nas\projects\out")];
-        for p in
-            [r"\\evil\share\a.dwg", r"\\?\UNC\evil\share\a.dwg", r"//evil/share/a.dwg", r"\\nas\other\a.dwg", r"\\nas\projects\out\..\..\x\a.dwg"]
-        {
+        for p in [
+            r"\\evil\share\a.dwg",
+            r"\\?\UNC\evil\share\a.dwg",
+            r"//evil/share/a.dwg",
+            r"\\nas\other\a.dwg",
+            r"\\nas\projects\out\..\..\x\a.dwg",
+            // Any case of UNC, and the device and object-manager forms (the review of item 30).
+            r"\\?\unc\evil\share\a.dwg",
+            r"\\.\Unc\evil\share\a.dwg",
+            r"\\?\GLOBALROOT\Device\Mup\evil\share\a.dwg",
+            r"\??\UNC\evil\share\a.dwg",
+            r"\\.\pipe\x",
+        ] {
             assert!(network_outside(p, &roots), "{p}");
         }
-        for p in [r"\\NAS\Projects\out\a.dwg", r"\\?\UNC\nas\projects\out\sub\..\a.dwg", r"C:\Work\in\a.dwg", r"D:\x.dwg", "a.dwg"] {
+        for p in [
+            r"\\NAS\Projects\out\a.dwg",
+            r"\\?\UNC\nas\projects\out\sub\..\a.dwg",
+            r"\\?\unc\NAS\projects\out\a.dwg",
+            r"C:\Work\in\a.dwg",
+            r"\\?\C:\Work\in\a.dwg",
+            r"D:\x.dwg",
+            "a.dwg",
+        ] {
             assert!(!network_outside(p, &roots), "{p}");
         }
         assert_eq!(windows_key(r"\\?\UNC\Srv\Share\a\.\b\..\c"), r"\\srv\share\a\c");

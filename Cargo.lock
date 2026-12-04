@@ -770,6 +770,7 @@ dependencies = [
  "cadcraft-render",
  "chrono",
  "clap",
+ "craft-docpath",
  "ctrlc",
  "getrandom 0.4.3",
  "log",

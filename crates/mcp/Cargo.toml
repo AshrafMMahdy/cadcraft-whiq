@@ -12,6 +12,8 @@ workspace = true
 cadcraft-engine = { workspace = true }
 cadcraft-render = { workspace = true }
 cadcraft-io = { workspace = true }
+# WHIQ (item 30): a path is told network, device or local as the documents' own paths are.
+craft-docpath = { workspace = true }
 # WHIQ (item 26 rule 5): the bounds hit during a call, said in its answer.
 cadcraft-geom = { workspace = true }
 clap = { workspace = true }
