@@ -466,7 +466,18 @@ agent is given, 3 control) and `evict`, the platform's. No old name answers (own
   connect and offer the user's credentials); `inspect text`, `find`, the title block and the summary's text count read a block's
   constant attribute values for each reference, an attribute of the same tag on the reference taking their place.
 - Not ported: editing inside a twisted viewport (MSPACE, upstream's DVIEW twist command); the drawing, snapping and selection
-  through it are.
+  through it are, and so are VPCLIP and VPLAYER through it, the twist in `viewport.list` and `inspect layouts`, arc snaps
+  turned with it (457fc231), the next snap when the best is off a twisted viewport (0314c8bf, in this fork's snap structure),
+  twists kept within one turn (162cc479), and a named view's centre in display coordinates (the VIEW half of 4c61c3c8, with
+  upstream's fixed-value test less the VPORT tiles, which have no twist here).
+- Blind review, judged and fixed: (1) a network path in another case of UNC (`\\?\unc\…`) or a device or object-manager
+  form (`\\?\GLOBALROOT\Device\Mup\…`, `\??\UNC\…`, `\\.\pipe\…`) was resolved before the folder check: what a path names
+  is now told by `craft_docpath`, as for the documents' own paths, and a device path is refused; (2) `inspect text` and `find`
+  listed a block's constant value in a reference that carries an attribute of the same tag (drawn instead), and listed no
+  constants with blocks not expanded: both as drawn now; (3) a constant value matching the layout orientation is measured
+  upright, as drawn (the rest of upstream b9821b2b, with its test); (4)+(5) the twist sites above; (6) a dimension's block
+  snaps where it is drawn, moved by its insertion point, inside blocks too (upstream 8c2852fd); (7) records between sections
+  were counted with padded SECTION/ENDSEC markers not taken as markers.
 - Upstream's numbers in the hatch edge chaining come as upstream wrote them: 1e-9 (points this close are one vertex), 1e-6 (the
   share of a loop's extent within which two edge ends meet) and 32 (ends looked at per end of the loop; a crafted loop that needs
   more is read in file order, as before the chaining).
