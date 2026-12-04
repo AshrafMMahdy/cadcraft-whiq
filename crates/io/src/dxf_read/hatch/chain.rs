@@ -12,6 +12,7 @@ use super::{PolyVertex, Vec2};
 
 /// Points this close are one vertex where an edge meets the next. It is the tolerance the edge
 /// readers used before edges were chained, so a path whose edges run on is read as before.
+// AGREED LIMIT (owner, 2026-12-04): 1e-9 — the least distance within which two hatch edge ends meet — why: AutoCAD's geometry tolerance (equal points within 1e-10) is finer than a double holds at national-grid coordinates (a step of about 4.7e-10 near 2.6 million), so a fixed AutoCAD value would leave such edges unjoined — necessary because two computed ends are rarely bit-equal.
 const SAME_POINT: f64 = 1e-9;
 
 /// The share of a loop's extent within which two edge ends meet.
@@ -21,6 +22,7 @@ const SAME_POINT: f64 = 1e-9;
 /// millionth is far above the rounding of the values a file stores (an arc's ends are computed
 /// from its centre, radius and angles), and far below what a picture can show: a loop drawn
 /// 10,000 pixels wide puts it at a hundredth of a pixel.
+// AGREED LIMIT (owner, 2026-12-04): one millionth of the loop's extent — within it two hatch edge ends meet — why: AutoCAD does not document how it joins boundary edges stored out of order, and a fixed tolerance cannot fit both a small detail and a site plan on grid coordinates — necessary because the rounding of stored values grows with the drawing's size.
 const MEET_SHARE: f64 = 1e-6;
 
 /// The vertices of an edge path, from its edges in file order. Each edge is a range of `points`,
@@ -109,6 +111,7 @@ fn runs_on(points: &[PolyVertex], edges: &[Range<usize>], tol: f64) -> bool {
 /// ends after each cell's first unused one and before the best match so far; in a drawing that
 /// is a few. A crafted loop can keep many unused ends just past the tolerance of a point it
 /// returns to again and again, and visit them at every return.
+// AGREED LIMIT (owner, 2026-12-04): 32 ends per end of the loop — past it the loop is read in file order — why: AutoCAD has no such limit, but without it a crafted loop takes quadratic time (hours on a file of a million edges), and no real drawing comes near it — necessary because the engine must not hang on a malicious file.
 const CHECKS_PER_END: usize = 32;
 
 /// The edges in the order they are chained, each with whether it is turned around, and where
