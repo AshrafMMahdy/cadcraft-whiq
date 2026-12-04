@@ -103,10 +103,10 @@ pub fn target(d: &Drawing, a: &Value) -> Result<Target, ToolError> {
                 let half_h = v.view_height / 2.0;
                 let aspect = if v.height.abs() > 1e-12 { v.width / v.height } else { 1.0 };
                 let half_w = half_h * aspect;
-                let w = Bounds2::new(
-                    Vec2::new(v.view_center.x - half_w, v.view_center.y - half_h),
-                    Vec2::new(v.view_center.x + half_w, v.view_center.y + half_h),
-                );
+                // The model area the viewport shows; a twisted view shows it turned: its bounding box (WHIQ item 30).
+                let (c, t) = (v.view_center, v.view_twist());
+                let corners = [(-half_w, -half_h), (half_w, -half_h), (half_w, half_h), (-half_w, half_h)].map(|(x, y)| c + Vec2::new(x, y).rotate(-t));
+                let w = Bounds2::from_points(corners);
                 return Ok(Target {
                     space: Space::Model,
                     name: format!("{} viewport {}", l.name, e.handle.hex()),

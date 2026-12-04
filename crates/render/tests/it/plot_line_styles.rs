@@ -156,6 +156,7 @@ fn viewport_contents_get_their_pens() {
     let mut d = Drawing::new_metric();
     d.add(&Space::Model, red(), EntityKind::Line(Line { a: Vec3::new(-10.0, 0.0, 0.0), b: Vec3::new(10.0, 0.0, 0.0) })).unwrap();
     let vp = Viewport {
+        twist: 0.0,
         center: Vec3::new(50.0, 50.0, 0.0),
         width: 80.0,
         height: 60.0,

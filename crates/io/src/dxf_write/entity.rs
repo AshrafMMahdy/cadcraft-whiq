@@ -614,8 +614,16 @@ fn write_viewport_entity(w: &mut W, d: &Drawing, e: &Entity, owner: &str, paper:
         // Status 68: a positive value is "on" (the stacking order; 1 is the active viewport), 0 off.
         w.i(68, if v.on { i64::from(v.id.clamp(1, 32767)) } else { 0 });
         w.i(69, i64::from(v.id));
-        w.p2(12, v.view_center);
+        // In display coordinates (the target at the origin), turned by the view twist (upstream 4c61c3c8).
+        w.p2(12, {
+            let c = v.view_center.rotate(v.view_twist());
+            if c.is_finite() { c } else { v.view_center }
+        });
         w.f(45, v.view_height);
+        // View twist (degrees), when the viewport has one.
+        if v.view_twist() != 0.0 {
+            w.f(51, v.view_twist().to_degrees());
+        }
         // Status flags: 16384 = display locked, 32768 = always set, 65536 = clipped by the
         // 340 entity, 131072 = off.
         let clip = v.clip.filter(|h| *h != e.handle && d.entity(*h).is_some());

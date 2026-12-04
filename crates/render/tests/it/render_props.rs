@@ -52,6 +52,7 @@ fn dimensions_take_the_viewport_layer_colour() {
     d.add(&Space::Model, on("A"), EntityKind::Dimension(dim)).unwrap();
     d.add(&Space::Model, on("A"), EntityKind::Line(Line { a: Vec3::new(0.0, -1.0, 0.0), b: Vec3::new(10.0, -1.0, 0.0) })).unwrap();
     let vp = Viewport {
+        twist: 0.0,
         center: Vec3::new(10.0, 10.0, 0.0),
         width: 20.0,
         height: 10.0,

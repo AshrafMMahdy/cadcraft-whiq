@@ -138,6 +138,7 @@ fn viewport_contents_keep_their_layers() {
     let mut d = layered();
     let paper = Space::Paper("Layout1".into());
     let vp = Viewport {
+        twist: 0.0,
         center: Vec3::new(150.0, 100.0, 0.0),
         width: 200.0,
         height: 150.0,

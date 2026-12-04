@@ -23,10 +23,14 @@ impl T<'_> {
     /// origin is the view target (`target`), so the point in the middle of a plan view is their
     /// sum: a file whose view centre is 0,0 keeps the location in the target (#2492). A sum that
     /// overflows leaves the stored centre.
-    pub(super) fn view_center(&self, center: i32, target: i32) -> Vec2 {
+    /// A view centre as a file stores it, as the drawing point at the middle of the view: in display
+    /// coordinates, whose origin is the view target and whose axes are turned by the view's `twist`
+    /// (radians; upstream 4c61c3c8). A non-finite result keeps the stored centre.
+    pub(super) fn view_center(&self, center: i32, target: i32, twist: f64) -> Vec2 {
         let c = self.p(center).xy();
-        let sum = c + self.p(target).xy();
-        if sum.is_finite() { sum } else { c }
+        let t = self.p(target).xy();
+        let m = c.rotate(-twist) + if t.is_finite() { t } else { Vec2::ZERO };
+        if m.is_finite() { m } else { c }
     }
     pub(super) fn all_f(&self, code: i32) -> Vec<f64> {
         self.0.iter().filter(|t| t.code == code).map(Tag::f64).collect()

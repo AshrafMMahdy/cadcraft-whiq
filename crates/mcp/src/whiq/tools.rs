@@ -1980,6 +1980,7 @@ mod tests {
             layer_colors: Vec::new(),
             clip: None,
             on: true,
+            twist: 0.0,
         };
         d.add(&paper, Common::default(), line(0.0, 10.0)).unwrap();
         d.add(&paper, Common::default(), EntityKind::Viewport(vp(Vec2::new(60.0, 60.0), Vec2::new(300.0, 150.0), 320.0, 2))).unwrap();

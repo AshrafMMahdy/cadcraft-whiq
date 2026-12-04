@@ -19,6 +19,7 @@ fn harness(paper: bool, render: bool) -> Harness<'static, CadApp> {
         &Space::Paper("Layout1".into()),
         Common::default(),
         EntityKind::Viewport(Viewport {
+            twist: 0.0,
             center: Vec3::new(5.0, 4.0, 0.0),
             width: 8.0,
             height: 6.0,

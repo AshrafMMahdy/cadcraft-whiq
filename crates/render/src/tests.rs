@@ -126,6 +126,7 @@ fn layout_with_viewport(vp: cadcraft_doc::Viewport) -> Drawing {
 
 fn vp(center: Vec2, w: f64, h: f64, view_center: Vec2, view_height: f64, id: u32) -> cadcraft_doc::Viewport {
     cadcraft_doc::Viewport {
+        twist: 0.0,
         center: center.to3(0.0),
         width: w,
         height: h,

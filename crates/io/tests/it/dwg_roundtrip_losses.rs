@@ -16,6 +16,7 @@ fn line(d: &mut Drawing, space: &Space, common: Common) -> Handle {
 
 fn viewport(id: u32) -> EntityKind {
     EntityKind::Viewport(Viewport {
+        twist: 0.0,
         center: Vec3::new(50.0, 40.0, 0.0),
         width: 80.0,
         height: 60.0,

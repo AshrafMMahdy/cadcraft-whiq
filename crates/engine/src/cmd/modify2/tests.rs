@@ -400,6 +400,7 @@ fn chspace_json_and_command_line() {
     let l = h(&s.execute("line", &json!({"points": [[0, 0], [10, 0]]})).unwrap());
     // A viewport on Layout1 showing model (0,0) at paper (5,5) at scale 1:2.
     let vp = cadcraft_doc::Viewport {
+        twist: 0.0,
         center: cadcraft_geom::Vec3::new(5.0, 5.0, 0.0),
         width: 8.0,
         height: 6.0,

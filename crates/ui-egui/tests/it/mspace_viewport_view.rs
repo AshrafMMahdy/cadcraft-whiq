@@ -26,6 +26,7 @@ fn harness(clipped: bool) -> Harness<'static, CadApp> {
         &paper,
         Common::default(),
         EntityKind::Viewport(Viewport {
+            twist: 0.0,
             center: Vec3::new(5.0, 4.0, 0.0),
             width: 8.0,
             height: 6.0,

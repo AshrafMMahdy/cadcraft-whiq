@@ -245,8 +245,10 @@ pub(super) fn entity_with_table_budget(kind: &str, tags: &[Tag], table_cells_lef
             center: t.p(10),
             width: t.fd(40, 1.0),
             height: t.fd(41, 1.0),
-            // 12/22 is in display coordinates, whose origin is the view target 17/27/37.
-            view_center: t.view_center(12, 17),
+            // 12/22 is in display coordinates, whose origin is the view target 17/27/37 and whose
+            // axes the view twist (group 51, degrees) turns.
+            view_center: t.view_center(12, 17, view_twist(&t)),
+            twist: view_twist(&t),
             view_height: t.fd(45, 1.0),
             id: t.i(69).unwrap_or(0) as u32,
             locked: t.i(90).unwrap_or(0) & 16384 != 0,
@@ -703,4 +705,10 @@ fn arrayed(n: Option<i64>) -> u32 {
 /// How many block arrays the last read shortened (and resets the count).
 pub(crate) fn take_clamped_arrays() -> usize {
     CLAMPED_ARRAYS.with(|c| c.replace(0))
+}
+
+/// A VIEWPORT's view twist (group 51, degrees) in radians, 0 to a full turn; 0 when absent or not
+/// finite (upstream 212f6cc9; WHIQ item 30).
+fn view_twist(t: &T) -> f64 {
+    t.f(51).filter(|a| a.is_finite()).map_or(0.0, |a| a.rem_euclid(360.0).to_radians())
 }

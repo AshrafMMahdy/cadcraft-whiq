@@ -324,6 +324,7 @@ fn text_seen_through_a_viewport_and_on_layers() {
     text(&mut d, &Space::Model, "Real", (0.0, 0.0), "AB", (0.0, 1.0, 0.0));
     text(&mut d, &Space::Model, "Real", (88.0, 0.0), "BA", (0.0, 1.0, 0.0));
     let vp = Viewport {
+        twist: 0.0,
         center: Vec3::new(150.0, 100.0, 0.0),
         width: 100.0,
         height: 100.0,

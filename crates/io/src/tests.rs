@@ -471,6 +471,7 @@ fn pdf_layout_one_to_one_with_viewport() {
         &paper,
         Common::default(),
         EntityKind::Viewport(Viewport {
+            twist: 0.0,
             center: Vec3::new(5.0, 4.0, 0.0),
             width: 8.0,
             height: 6.0,
@@ -576,6 +577,7 @@ fn viewport_frozen_layers_roundtrip() {
     let paper = Space::Paper("Layout1".into());
     let vp = |id: u32, frozen: Vec<String>| {
         EntityKind::Viewport(Viewport {
+            twist: 0.0,
             center: Vec3::new(5.0, 4.0, 0.0),
             width: 8.0,
             height: 6.0,
@@ -618,6 +620,7 @@ fn frozen_vp_dxf() -> (Drawing, Vec<(String, String)>) {
     d.layers.push(Layer { name: "A B".into(), ..Layer::default() });
     let paper = Space::Paper("Layout1".into());
     let vp = EntityKind::Viewport(Viewport {
+        twist: 0.0,
         center: Vec3::new(5.0, 4.0, 0.0),
         width: 8.0,
         height: 6.0,
@@ -760,6 +763,7 @@ fn viewport_layer_colors_roundtrip() {
     let paper = Space::Paper("Layout1".into());
     let vp = |id: u32, frozen: Vec<String>, colors: Vec<(String, Color)>| {
         EntityKind::Viewport(Viewport {
+            twist: 0.0,
             center: Vec3::new(5.0, 4.0, 0.0),
             width: 8.0,
             height: 6.0,

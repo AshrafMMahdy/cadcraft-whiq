@@ -14,6 +14,7 @@ fn drawing(psltscale: i64) -> Drawing {
     d.add(&Space::Model, dashed, EntityKind::Line(Line { a: Vec3::new(0.0, 0.0, 0.0), b: Vec3::new(1000.0, 0.0, 0.0) })).unwrap();
     // 190 x 90 paper units showing a model window 9000 high: scale 1:100.
     let vp = Viewport {
+        twist: 0.0,
         center: Vec3::new(105.0, 55.0, 0.0),
         width: 190.0,
         height: 90.0,

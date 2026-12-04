@@ -10,6 +10,7 @@ fn drawing() -> Drawing {
     d.add(&Space::Model, Common::default(), EntityKind::Circle(Circle { center: Vec3::ZERO, radius: 5.0 })).unwrap();
     d.ensure_layer("VPORTS");
     let vp = Viewport {
+        twist: 0.0,
         center: Vec3::new(5.0, 4.0, 0.0),
         width: 8.0,
         height: 6.0,
