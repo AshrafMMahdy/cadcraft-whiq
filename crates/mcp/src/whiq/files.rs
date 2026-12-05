@@ -188,6 +188,27 @@ impl Roots {
         }
         path.display().to_string()
     }
+
+    /// (WHIQ item 53, point 54) `stored`, a full path a drawing keeps to a file inside a root, as the path from the folder of
+    /// `saved` (the drawing's own file, inside a root) to it — each taken as its root lays it out (the roots hold the same
+    /// folders: what is read from `in/a/x.dwg` is saved to `out/a/x.dwg`). In AutoCAD's own form (`..\refs\site.dwg`).
+    /// `None`: not a full path, on another computer, or outside the roots (the user's own path: kept as it is).
+    pub fn from_saved(&self, stored: &str, saved: &Path) -> Option<String> {
+        let p = Path::new(stored.trim());
+        let raw: Vec<&Path> = [&self.read, &self.write].into_iter().flatten().map(PathBuf::as_path).collect();
+        if !p.is_absolute() || raw.is_empty() || (cfg!(windows) && network_outside(stored, &raw)) {
+            return None;
+        }
+        let rel = |q: &Path| {
+            [Self::canon(&self.write), Self::canon(&self.read)].into_iter().flatten().find_map(|r| q.strip_prefix(&r).ok().map(Path::to_path_buf))
+        };
+        let (target, host) = (rel(&real(p))?, rel(&real(saved))?);
+        let dir: Vec<Component> = host.parent().map(|d| d.components().collect()).unwrap_or_default();
+        let to: Vec<Component> = target.components().collect();
+        let same = dir.iter().zip(&to).take_while(|(a, b)| a == b).count();
+        let up = dir.iter().skip(same).map(|_| "..".to_string());
+        Some(up.chain(to.iter().skip(same).map(|c| c.as_os_str().to_string_lossy().into_owned())).collect::<Vec<_>>().join("\\"))
+    }
 }
 
 /// How a write treats a file already at its path.

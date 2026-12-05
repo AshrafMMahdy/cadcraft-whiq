@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use cadcraft_engine::Session;
-use cadcraft_engine::doc::{Drawing, EntityKind, Space};
+use cadcraft_engine::doc::{Drawing, EntityKind, EntityStore, Space};
 use serde_json::{Map, Value, json};
 
 use super::contract::{ToolError, code};
@@ -998,8 +998,25 @@ impl Engine {
                 params[k] = v.clone();
             }
         }
+        // (WHIQ item 53, point 54) A file the drawing refers to that lies in this server's folders (an xref, an image or a data
+        // link attached from a file the caller staged) is written as the path from the saved drawing to it, not as the full path
+        // of this server's own folder; the open drawing keeps the full path (its references stay loaded from where they are).
+        let mut full: Vec<Option<String>> = Vec::new();
+        if let Ok(dr) = doc.session.doc_mut() {
+            kept_paths(dr, &mut |s| full.push(ctx.roots().from_saved(s, &p).map(|rel| std::mem::replace(s, rel))));
+        }
         ctx.stage("saving", 0);
         let r = doc.session.execute("saveas", &params);
+        if full.iter().any(Option::is_some)
+            && let Ok(dr) = doc.session.doc_mut()
+        {
+            let mut was = full.into_iter();
+            kept_paths(dr, &mut |s| {
+                if let Some(Some(old)) = was.next() {
+                    *s = old;
+                }
+            });
+        }
         let r = match r {
             Ok(r) => r,
             Err(e) => {
@@ -1034,6 +1051,48 @@ impl Engine {
             v["blocks_as_boxes_note"] = json!(cadcraft_engine::BOXES_NOT_USED);
         }
         Ok(Reply::json(v))
+    }
+}
+
+/// (WHIQ item 53, point 54) Every file path the drawing keeps — xref paths, image files, tables' data links — handed to `f` in
+/// one fixed order; what `f` changes is put in the drawing (only the blocks and objects that hold a path are touched).
+fn kept_paths(d: &mut Drawing, f: &mut dyn FnMut(&mut String)) {
+    fn holds(k: &EntityKind) -> bool {
+        match k {
+            EntityKind::Image(_) => true,
+            EntityKind::Table(t) => t.data_link.is_some(),
+            _ => false,
+        }
+    }
+    fn in_store(st: &mut EntityStore, f: &mut dyn FnMut(&mut String)) {
+        let held: Vec<_> = st.iter().filter(|e| holds(&e.kind)).cloned().collect();
+        for e in held {
+            let mut n = (*e).clone();
+            match &mut n.kind {
+                EntityKind::Image(i) => f(&mut i.path),
+                EntityKind::Table(t) => {
+                    if let Some(l) = t.data_link.as_mut() {
+                        f(&mut l.path);
+                    }
+                }
+                _ => {}
+            }
+            st.replace(n);
+        }
+    }
+    in_store(&mut d.model, f);
+    for l in &mut d.layouts {
+        in_store(&mut l.entities, f);
+    }
+    for b in d.blocks.values_mut() {
+        if b.xref_path.is_none() && !b.entities.iter().any(|e| holds(&e.kind)) {
+            continue;
+        }
+        let b = std::sync::Arc::make_mut(b);
+        if let Some(x) = b.xref_path.as_mut() {
+            f(x);
+        }
+        in_store(&mut b.entities, f);
     }
 }
 
@@ -1104,8 +1163,11 @@ impl Modelled {
         let mut texts = read::text_values(d, &read::spaces(d), &flt, ctx)?;
         texts.sort_unstable();
         let mut mtexts = Vec::new();
-        let stores =
-            read::spaces(d).into_iter().filter_map(|(_, sp)| d.space(&sp)).chain(d.blocks.values().filter(|b| !b.anonymous).map(|b| &b.entities));
+        // (WHIQ item 53, point 54) What a loaded xref brought is the referenced drawing's, not this one's to save (the written
+        // file holds the reference, and gets it all back when it is opened): its own objects and its blocks (`xref|name`) are
+        // not compared — an open of a drawing with an xref that holds a block answered would_drop for that block.
+        let own = |b: &&std::sync::Arc<cadcraft_engine::doc::Block>| !b.anonymous && b.xref_path.is_none() && !b.name.contains('|');
+        let stores = read::spaces(d).into_iter().filter_map(|(_, sp)| d.space(&sp)).chain(d.blocks.values().filter(own).map(|b| &b.entities));
         for store in stores {
             for e in store.iter() {
                 if let EntityKind::MText(t) = &e.kind {
@@ -1117,7 +1179,7 @@ impl Modelled {
         Ok(Modelled {
             entities,
             layers: d.layers.len(),
-            blocks: d.blocks.values().filter(|b| !b.anonymous).count(),
+            blocks: d.blocks.values().filter(|b| !b.anonymous && !b.name.contains('|')).count(),
             layouts: d.layouts.len(),
             texts,
             mtexts,
@@ -4028,5 +4090,56 @@ mod file_reading {
             let d = defs.iter().find(|d| d["name"] == tool).unwrap();
             assert_eq!(d["_meta"]["whiq/files"]["commands"], m, "{tool}");
         }
+    }
+
+    /// (WHIQ item 53, point 54) An xref attached from a staged file was saved as the full path of this server's own folder (the
+    /// file opened elsewhere found nothing, and the folder's layout was in the customer's file). It is saved as the path from the
+    /// drawing to it; the open drawing keeps the full path, and the saved drawing finds its reference when it is opened again.
+    #[test]
+    fn a_saved_xref_path_is_the_path_from_the_drawing() {
+        let d = scratch("xrefpath");
+        let roots = || Roots { read: Some(d.join("in")), write: Some(d.join("out")) };
+        let ctx = || Ctx::new(Settings { roots: roots(), old_copies: false, ..Settings::default() });
+        for f in ["in/refs", "in/plans", "out/refs", "out/plans"] {
+            std::fs::create_dir_all(d.join(f)).unwrap();
+        }
+        // The referenced drawing, staged as the platform stages it (the read root, in the project's folders).
+        install_io();
+        let (mut e, c) = (Engine::default(), ctx());
+        e.call("new", &json!({}), &c).unwrap();
+        let r = batch(&mut e, &c, json!({"commands": [{"command": "line", "params": {"points": [[0, 0], [10, 0]]}}]})).unwrap();
+        // (a block of its own: the host gets it as `site|GRID` when the reference loads)
+        e.call("execute", &json!({"command": "block", "params": {"name": "GRID", "base": [0, 0], "handles": [made(&r, 0)]}}), &c).unwrap();
+        e.call("save", &json!({"path": "site.dxf"}), &c).unwrap();
+        std::fs::rename(d.join("out/site.dxf"), d.join("in/refs/site.dxf")).unwrap();
+        // The host: the platform hands xattach the staged file's full path.
+        let (mut e, c) = (Engine::default(), ctx());
+        e.call("new", &json!({}), &c).unwrap();
+        let staged = d.join("in/refs/site.dxf").to_string_lossy().into_owned();
+        e.call("execute", &json!({"command": "xattach", "params": {"path": staged}}), &c).unwrap();
+        let kept = |e: &Engine| state(e).doc.blocks.values().find_map(|b| b.xref_path.clone()).unwrap();
+        let before = kept(&e);
+        assert!(Path::new(&before).is_absolute(), "{before}");
+        for (to, path) in [("plans/host.dxf", r"..\refs\site.dxf"), ("host.dxf", r"refs\site.dxf"), ("refs/host.dxf", "site.dxf")] {
+            e.call("save", &json!({"path": to}), &c).unwrap();
+            let text = std::fs::read_to_string(d.join("out").join(to)).unwrap();
+            assert!(!text.contains("cadcraft-whiq-xrefpath"), "{to}: the server's folder is in the saved file");
+            assert!(text.lines().any(|l| l.trim() == path), "{to}: no line `{path}`");
+            assert_eq!(kept(&e), before, "{to}: the open drawing keeps the full path");
+        }
+        // Opened again in another process, laid out as the project is: the reference is found.
+        std::fs::copy(d.join("out/plans/host.dxf"), d.join("in/plans/host.dxf")).unwrap();
+        let (mut e, c) = (Engine::default(), ctx());
+        let opened = e.call("open", &json!({"path": "plans/host.dxf"}), &c).unwrap().value;
+        let r = e.call("execute", &json!({"command": "xref"}), &c).unwrap().value.to_string();
+        assert!(r.contains("\"status\":\"Loaded\""), "{r}");
+        // What the reference brought (its block GRID) is not something a save of the host drops.
+        assert!(state(&e).doc.blocks.keys().any(|k| k.contains('|')), "the reference's own block is loaded");
+        assert!(opened.get("would_drop").is_none() && opened.get("save_check").is_none(), "{opened}");
+        // A path outside the folders (the user's own) is kept as it is.
+        let r = roots();
+        assert_eq!(r.from_saved(r"C:\Users\someone\site.dwg", &d.join("out/host.dxf")), None);
+        assert_eq!(r.from_saved("site.dwg", &d.join("out/host.dxf")), None);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
