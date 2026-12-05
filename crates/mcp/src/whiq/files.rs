@@ -189,6 +189,43 @@ impl Roots {
         path.display().to_string()
     }
 
+    /// (WHIQ item 53, owner 2026-12-05) `text` with this server's own folders taken out: a path inside a root reads as the path in
+    /// it (`refs\site.dxf`), as [`Roots::show`] gives the paths of open and save. A command's answer names the files it read as
+    /// the engine resolved them (on Windows `\\?\C:\…`, in the disk's own letter case), a form a caller cannot match against
+    /// the folder it staged the file in: the agent read the server's folder layout. Each root in the form it was given and in the
+    /// form it resolves to, with either separator.
+    pub fn hide(&self, text: &str) -> String {
+        let mut prefixes: Vec<String> = Vec::new();
+        for r in [&self.read, &self.write].into_iter().flatten() {
+            for form in [r.clone(), real(r)] {
+                let f = form.to_string_lossy().trim_end_matches(['/', '\\']).to_string();
+                if !f.is_empty() {
+                    for sep in ['/', '\\'] {
+                        prefixes.push(format!("{f}{sep}"));
+                    }
+                }
+            }
+        }
+        prefixes.sort_by_key(|p| std::cmp::Reverse(p.len()));
+        prefixes.dedup();
+        prefixes.iter().fold(text.to_string(), |t, p| t.replace(p.as_str(), ""))
+    }
+
+    /// [`Roots::hide`] on every text of `v`.
+    pub fn hide_value(&self, v: &mut Value) {
+        match v {
+            Value::String(s) => {
+                let h = self.hide(s);
+                if h != *s {
+                    *s = h;
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(|x| self.hide_value(x)),
+            Value::Object(o) => o.values_mut().for_each(|x| self.hide_value(x)),
+            _ => {}
+        }
+    }
+
     /// (WHIQ item 53, point 54) `stored`, a full path a drawing keeps to a file inside a root, as the path from the folder of
     /// `saved` (the drawing's own file, inside a root) to it — each taken as its root lays it out (the roots hold the same
     /// folders: what is read from `in/a/x.dwg` is saved to `out/a/x.dwg`). In AutoCAD's own form (`..\refs\site.dwg`).

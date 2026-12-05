@@ -483,3 +483,14 @@ agent is given, 3 control) and `evict`, the platform's. No old name answers (own
   more is read in file order, as before the chaining).
 - Upstream tests that call `dwg_worker::allow_in_process()` run without it: this fork has no DWG worker.
 - Release: the fonts come from this fork's `craft-fonts` branch (storytold/craft-fonts 4391305, tree 93881ff, checked at build).
+
+## Item 53: what the platform's tests on the owner's PC found (2026-12-05)
+
+- A saved xref, image or data-link path that lies in the server's folders is the path from the saved drawing to it
+  (`..\refs\site.dwg`), as AutoCAD writes a relative path; the open drawing keeps the full one, so its references stay loaded; a
+  path outside the folders is kept as it is (whiq-v0.1.11). The round-trip check of open leaves out what a loaded xref brought.
+- No answer of `execute` or `batch` names the server's folders: a path inside them reads as the path in them, as open and save
+  already showed it. The engine resolves the paths it is given (on Windows `\\?\C:\…`, in the disk's own letter case), a form a
+  caller cannot match against the folder it staged the file in (owner, 2026-12-05).
+- `viewport.set` takes `twist`: the view turned on the sheet about its centre, counterclockwise in degrees, as AutoCAD's DVIEW
+  TWist sets it (owner, 2026-12-05). Kept as 0 to 360; refused on a locked viewport; saved and read back in DXF and DWG.

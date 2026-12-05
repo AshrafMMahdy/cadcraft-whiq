@@ -1593,6 +1593,13 @@ fn edit_ops(doc: &mut Doc, before: &Before, all: &[Value], atomic: bool, one: bo
                 }
             }
         })();
+        // (WHIQ item 53, owner 2026-12-05) What a command answers names its files by the paths in this server's folders, never the folders.
+        let outcome = outcome
+            .map(|mut v| {
+                ctx.roots().hide_value(&mut v);
+                v
+            })
+            .map_err(|e| ToolError { reason: ctx.roots().hide(&e.reason), next_step: ctx.roots().hide(&e.next_step), ..e });
         ctx.step(1);
         match outcome {
             Ok(v) => results.push(json!({"index": k, "op": label(op), "ok": true, "result": v})),
@@ -4105,8 +4112,28 @@ mod tests {
         // What the reference brought (its block GRID) is not something a save of the host drops.
         assert!(state(&e).doc.blocks.keys().any(|k| k.contains('|')), "the reference's own block is loaded");
         assert!(opened.get("would_drop").is_none() && opened.get("save_check").is_none(), "{opened}");
-        // A path outside the folders (the user's own) is kept as it is.
+        // (WHIQ item 53, owner 2026-12-05) No answer names this server's folders: the attach, the reference list, a refusal.
+        let (mut e, c) = (Engine::default(), ctx());
+        e.call("new", &json!({}), &c).unwrap();
+        let root = d.to_string_lossy().into_owned();
+        let a = e.call("execute", &json!({"command": "xattach", "params": {"path": staged}}), &c).unwrap().value.to_string();
+        let l = e.call("execute", &json!({"command": "xref"}), &c).unwrap().value.to_string();
+        let b = batch(
+            &mut e,
+            &c,
+            json!({"keepGoing": true, "commands": [{"command": "xref"}, {"command": "xattach", "params": {"path": "refs/none.dxf"}}]}),
+        )
+        .unwrap()
+        .to_string();
+        for (what, text) in [("xattach", &a), ("xref", &l), ("batch", &b)] {
+            assert!(!text.contains(&root) && !text.contains("cadcraft-whiq-xrefpath"), "{what} names the server's folder: {text}");
+        }
+        assert!(l.contains("\"status\":\"Loaded\""), "the reference is still listed, as loaded: {l}");
+        let err = e.call("execute", &json!({"command": "xattach", "params": {"path": "refs/none.dxf"}}), &c).map(|_| ()).unwrap_err();
+        assert!(!err.text().contains(&root), "{}", err.text());
         let r = roots();
+        assert_eq!(r.hide(&format!("loaded from {}/refs/site.dxf", d.join("in").display())), "loaded from refs/site.dxf");
+        // A path outside the folders (the user's own) is kept as it is.
         assert_eq!(r.from_saved(r"C:\Users\someone\site.dwg", &d.join("out/host.dxf")), None);
         assert_eq!(r.from_saved("site.dwg", &d.join("out/host.dxf")), None);
         let _ = std::fs::remove_dir_all(&d);

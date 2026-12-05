@@ -268,3 +268,49 @@ fn vpclip_of_a_twisted_viewport_keeps_the_model_in_place() {
         assert!(a.near(b, 1e-9), "the model stays put on the sheet: {m:?} was at {a:?}, now {b:?}");
     }
 }
+
+/// (WHIQ item 53, owner 2026-12-05) `viewport.set` turns a viewport's view as AutoCAD's DVIEW TWist does: the model turned on the
+/// sheet about the view's centre, counterclockwise in degrees, kept as 0 to 360; a locked viewport's view is not turned; the turn is
+/// saved and read back in DXF and DWG.
+#[test]
+fn viewport_set_twists_the_view_about_its_centre() {
+    let mut s = session();
+    let r = s.execute("mview", &json!({"p1": [0, 0], "p2": [200, 100]})).unwrap();
+    let vh = r["viewports"][0].as_str().unwrap().to_string();
+    s.execute("viewport.set", &json!({"handle": vh, "scale": 1, "center": [50, 50]})).unwrap();
+    let flat = viewport(&s, &vh);
+    let r = s.execute("viewport.set", &json!({"handle": vh, "twist": 90})).unwrap();
+    assert!((r[0]["twist"].as_f64().unwrap() - 90.0).abs() < 1e-9, "{r}");
+    let v = viewport(&s, &vh);
+    assert!((v.twist - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+    // the view's centre stays where it was on the sheet; a point to its right is now above it
+    assert!(v.model_to_paper(Vec2::new(50.0, 50.0)).near(flat.model_to_paper(Vec2::new(50.0, 50.0)), 1e-9));
+    let c = v.model_to_paper(Vec2::new(50.0, 50.0));
+    assert!(v.model_to_paper(Vec2::new(60.0, 50.0)).near(c + Vec2::new(0.0, 10.0), 1e-9));
+    // a turn clockwise is kept as its counterclockwise equal
+    s.execute("viewport.set", &json!({"handle": vh, "twist": -90})).unwrap();
+    assert!((viewport(&s, &vh).twist - 3.0 * std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+    // saved and opened again, in both formats
+    s.execute("viewport.set", &json!({"handle": vh, "twist": 30})).unwrap();
+    for name in ["twist.dxf", "twist.dwg"] {
+        let d = cadcraft_io::read(&cadcraft_io::write(s.doc().unwrap(), name).unwrap(), name).unwrap();
+        let back = d
+            .layout("Layout1")
+            .unwrap()
+            .entities
+            .iter()
+            .find_map(|e| match &e.kind {
+                EntityKind::Viewport(v) if v.id != 1 => Some(v.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert!((back.twist.to_degrees() - 30.0).abs() < 1e-6, "{name}: {}", back.twist.to_degrees());
+    }
+    // refused: a locked viewport's view, and a twist that is no angle
+    s.execute("viewport.set", &json!({"handle": vh, "locked": true})).unwrap();
+    let e = s.execute("viewport.set", &json!({"handle": vh, "twist": 45})).unwrap_err().to_string();
+    assert!(e.contains("locked"), "{e}");
+    let e = s.execute("viewport.set", &json!({"handle": vh, "locked": false, "twist": "north"})).unwrap_err().to_string();
+    assert!(e.contains("`twist` must be an angle in degrees"), "{e}");
+    assert!((viewport(&s, &vh).twist.to_degrees() - 30.0).abs() < 1e-9, "nothing changed by the refusals");
+}

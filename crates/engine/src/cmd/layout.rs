@@ -70,7 +70,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{p1?, p2?, layout?}")
             .interactive(|s| Ok(super::view::model_vports(s, Some(4)).unwrap_or_else(|| Box::new(MviewM::new(4, false))))),
         CommandSpec::new("viewport.set", "Viewport Properties", run_viewport_set).params(
-            "{handle? (default: selected viewports), scale?: paper units per model unit | \"1:50\", viewHeight?, center?: [x,y], locked?, freeze?: [layer], thaw?: [layer], colors?: {layer: color | null}}",
+            "{handle? (default: selected viewports), scale?: paper units per model unit | \"1:50\", viewHeight?, center?: [x,y], twist?: degrees counterclockwise (the view turned on the sheet about its centre, as DVIEW TWist; 0 square), locked?, freeze?: [layer], thaw?: [layer], colors?: {layer: color | null}}",
         ),
         CommandSpec::new("vplayer", "Viewport Layer Freeze", run_viewport_set)
             .params("{handle?, freeze?: [layer], thaw?: [layer], colors?: {layer: color (\"red\" | 1..255 | \"r,g,b\") | null to clear}} (typed: option prompts)")
@@ -568,6 +568,17 @@ fn run_viewport_set(s: &mut Session, p: &Value) -> Result<Value> {
         Some(v) => Some(point_value(v).ok_or_else(|| bad(cmd, "`center` must be [x, y]"))?),
         None => None,
     };
+    // (WHIQ item 53, owner 2026-12-05) The view twist, as AutoCAD's DVIEW TWist sets it inside a viewport: the model turned on the
+    // sheet about the view's centre, counterclockwise in degrees. Kept as a turn of 0 to 360 degrees, as a saved file holds it.
+    let twist = match p.get("twist") {
+        Some(v) => Some(
+            v.as_f64()
+                .filter(|a| a.is_finite())
+                .map(|a| a.to_radians().rem_euclid(std::f64::consts::TAU))
+                .ok_or_else(|| bad(cmd, "`twist` must be an angle in degrees"))?,
+        ),
+        None => None,
+    };
     let locked = p.get("locked").and_then(Value::as_bool);
     let freeze = layer_list(p, "freeze");
     let thaw = layer_list(p, "thaw");
@@ -596,7 +607,7 @@ fn run_viewport_set(s: &mut Session, p: &Value) -> Result<Value> {
             colors.push((layer.clone(), col));
         }
     }
-    let changes_view = scale.is_some() || view_height.is_some() || center.is_some();
+    let changes_view = scale.is_some() || view_height.is_some() || center.is_some() || twist.is_some();
     let mut out = Vec::new();
     for h in hs {
         let Some(EntityKind::Viewport(cur)) = s.doc()?.entity(h).map(|e| e.kind.clone()) else { continue };
@@ -615,6 +626,9 @@ fn run_viewport_set(s: &mut Session, p: &Value) -> Result<Value> {
         }
         if let Some(c) = center {
             v.view_center = c;
+        }
+        if let Some(t) = twist {
+            v.twist = t;
         }
         if let Some(l) = locked {
             v.locked = l;
