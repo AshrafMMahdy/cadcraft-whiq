@@ -4060,37 +4060,6 @@ mod tests {
         let err = e.call("inspect", &json!({"section": "nope"}), &c).map(|_| ()).unwrap_err();
         assert!(err.next_step.contains("find") && err.next_step.contains("takeoff"), "{}", err.text());
     }
-}
-#[cfg(test)]
-mod file_reading {
-    /// execute and batch name the commands that read a file their params name, so the platform stages it (item 29.9, blind review);
-    /// a path that is a drawing object, an answer's field or a file a command writes is not one.
-    #[test]
-    fn the_commands_that_read_a_file_are_named() {
-        let m = super::file_reading_commands();
-        for (id, key) in [
-            ("xattach", "path"),
-            ("xa", "path"),
-            ("insert", "file"),
-            ("import", "path"),
-            ("compare", "path"),
-            ("script", "path"),
-            ("appload", "path"),
-            ("hatch", "patternFile"),
-            ("linetype", "file"),
-            ("datalink", "path"),
-        ] {
-            assert!(m[id].as_array().is_some_and(|k| k.iter().any(|x| x == key)), "{id} {key}: {}", m[id]);
-        }
-        for id in ["array", "arraypath", "xref", "dataextraction", "eattext", "wblock", "saveas", "open", "export"] {
-            assert!(m.get(id).is_none(), "{id}: {}", m[id]);
-        }
-        let defs = super::definitions();
-        for tool in ["execute", "batch"] {
-            let d = defs.iter().find(|d| d["name"] == tool).unwrap();
-            assert_eq!(d["_meta"]["whiq/files"]["commands"], m, "{tool}");
-        }
-    }
 
     /// (WHIQ item 53, point 54) An xref attached from a staged file was saved as the full path of this server's own folder (the
     /// file opened elsewhere found nothing, and the folder's layout was in the customer's file). It is saved as the path from the
@@ -4141,5 +4110,36 @@ mod file_reading {
         assert_eq!(r.from_saved(r"C:\Users\someone\site.dwg", &d.join("out/host.dxf")), None);
         assert_eq!(r.from_saved("site.dwg", &d.join("out/host.dxf")), None);
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+#[cfg(test)]
+mod file_reading {
+    /// execute and batch name the commands that read a file their params name, so the platform stages it (item 29.9, blind review);
+    /// a path that is a drawing object, an answer's field or a file a command writes is not one.
+    #[test]
+    fn the_commands_that_read_a_file_are_named() {
+        let m = super::file_reading_commands();
+        for (id, key) in [
+            ("xattach", "path"),
+            ("xa", "path"),
+            ("insert", "file"),
+            ("import", "path"),
+            ("compare", "path"),
+            ("script", "path"),
+            ("appload", "path"),
+            ("hatch", "patternFile"),
+            ("linetype", "file"),
+            ("datalink", "path"),
+        ] {
+            assert!(m[id].as_array().is_some_and(|k| k.iter().any(|x| x == key)), "{id} {key}: {}", m[id]);
+        }
+        for id in ["array", "arraypath", "xref", "dataextraction", "eattext", "wblock", "saveas", "open", "export"] {
+            assert!(m.get(id).is_none(), "{id}: {}", m[id]);
+        }
+        let defs = super::definitions();
+        for tool in ["execute", "batch"] {
+            let d = defs.iter().find(|d| d["name"] == tool).unwrap();
+            assert_eq!(d["_meta"]["whiq/files"]["commands"], m, "{tool}");
+        }
     }
 }
