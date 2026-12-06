@@ -1001,21 +1001,32 @@ impl Engine {
         // (WHIQ item 53, point 54) A file the drawing refers to that lies in this server's folders (an xref, an image or a data
         // link attached from a file the caller staged) is written as the path from the saved drawing to it, not as the full path
         // of this server's own folder; the open drawing keeps the full path (its references stay loaded from where they are).
+        // (H3) Only a drawing that keeps such a path is touched, and a save that wrote it leaves it saved: the full paths put back
+        // are the same drawing as the file (a save answered dirty: true, and close then refused "unsaved changes").
+        let rewrite = doc.session.doc().is_ok_and(|d| {
+            let mut any = false;
+            each_kept_path(d, &mut |s| any |= ctx.roots().from_saved(s, &p).is_some());
+            any
+        });
         let mut full: Vec<Option<String>> = Vec::new();
-        if let Ok(dr) = doc.session.doc_mut() {
+        if rewrite && let Ok(dr) = doc.session.doc_mut() {
             kept_paths(dr, &mut |s| full.push(ctx.roots().from_saved(s, &p).map(|rel| std::mem::replace(s, rel))));
         }
         ctx.stage("saving", 0);
         let r = doc.session.execute("saveas", &params);
-        if full.iter().any(Option::is_some)
-            && let Ok(dr) = doc.session.doc_mut()
-        {
-            let mut was = full.into_iter();
-            kept_paths(dr, &mut |s| {
-                if let Some(Some(old)) = was.next() {
-                    *s = old;
-                }
-            });
+        if rewrite {
+            let written = r.is_ok() && doc.session.state().is_ok_and(|st| !st.is_dirty());
+            if let Ok(dr) = doc.session.doc_mut() {
+                let mut was = full.into_iter();
+                kept_paths(dr, &mut |s| {
+                    if let Some(Some(old)) = was.next() {
+                        *s = old;
+                    }
+                });
+            }
+            if written && let Ok(st) = doc.session.state_mut() {
+                st.saved = st.doc.clone();
+            }
         }
         let r = match r {
             Ok(r) => r,
@@ -1051,6 +1062,33 @@ impl Engine {
             v["blocks_as_boxes_note"] = json!(cadcraft_engine::BOXES_NOT_USED);
         }
         Ok(Reply::json(v))
+    }
+}
+
+/// [`kept_paths`] without write access: what each path is, to know whether a save has any to write otherwise.
+fn each_kept_path(d: &Drawing, f: &mut dyn FnMut(&str)) {
+    let in_store = |st: &EntityStore, f: &mut dyn FnMut(&str)| {
+        for e in st.iter() {
+            match &e.kind {
+                EntityKind::Image(i) => f(&i.path),
+                EntityKind::Table(t) => {
+                    if let Some(l) = &t.data_link {
+                        f(&l.path);
+                    }
+                }
+                _ => {}
+            }
+        }
+    };
+    in_store(&d.model, f);
+    for l in &d.layouts {
+        in_store(&l.entities, f);
+    }
+    for b in d.blocks.values() {
+        if let Some(x) = &b.xref_path {
+            f(x);
+        }
+        in_store(&b.entities, f);
     }
 }
 
@@ -1380,16 +1418,27 @@ fn writes_files(cmd: &str) -> bool {
 }
 
 /// Paths in a command's parameters, resolved inside the roots (absolute afterwards).
-fn confine_paths(cmd: &str, params: &mut Value, ctx: &Ctx) -> Result<(), ToolError> {
+fn confine_paths(cmd: &str, params: &mut Value, ctx: &Ctx, host: Option<&str>) -> Result<(), ToolError> {
     // (a command that loads and saves, STYLESMANAGER: its save writes the path)
     let saves = params.get("action").and_then(Value::as_str).is_some_and(|a| a.eq_ignore_ascii_case("save") || a.eq_ignore_ascii_case("export"));
     let access = if writes_files(cmd) || saves { Access::Write } else { Access::Read };
+    // (WHIQ item 53, H3) -XREF Path: a relative path is the path from the drawing's own folder, as AutoCAD reads a reference's
+    // path (`..\refs\site.dwg`; it was read from the roots and refused outside_root). A drawing with no file yet reads it from the
+    // roots, as every other name.
+    let from_drawing = matches!(cmd.to_ascii_lowercase().as_str(), "-xref" | "-xr")
+        && params.get("option").and_then(Value::as_str).is_some_and(|o| matches!(o.trim().to_ascii_lowercase().as_str(), "path" | "p"));
+    let base = host.filter(|_| from_drawing).and_then(|h| Path::new(h).parent().map(Path::to_path_buf));
     if let Some(o) = params.as_object_mut() {
         for (k, v) in o.iter_mut() {
             if PATH_KEYS.contains(&k.to_ascii_lowercase().as_str())
                 && let Some(p) = v.as_str()
             {
-                let r = ctx.resolve(p, access)?;
+                let rel = if cfg!(windows) { p.trim().to_string() } else { p.trim().replace('\\', "/") };
+                let p = match &base {
+                    Some(b) if Path::new(&rel).is_relative() => b.join(&rel).to_string_lossy().into_owned(),
+                    _ => p.to_string(),
+                };
+                let r = ctx.resolve(&p, access)?;
                 *v = json!(r.to_string_lossy());
             }
         }
@@ -1574,7 +1623,7 @@ fn edit_ops(doc: &mut Doc, before: &Before, all: &[Value], atomic: bool, one: bo
                     )
                     .with("closest", json!(super::contract::closest(id, ids, 5))));
                 }
-                confine_paths(id, &mut p, ctx)?;
+                confine_paths(id, &mut p, ctx, s.state().ok().and_then(|st| st.path.clone()).as_deref())?;
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.execute(id, &p)))
                     .map_err(|_| {
                         ToolError::new(code::INTERNAL, format!("`{id}` failed inside the engine"), "the drawing was restored; check the parameters")
@@ -1704,7 +1753,7 @@ mod tests {
     use super::*;
 
     fn ctx(write: Option<PathBuf>, old_copies: bool) -> Ctx {
-        Ctx::new(Settings { roots: Roots { read: None, write }, old_copies, ..Settings::default() })
+        Ctx::new(Settings { roots: Roots { read: None, write, write_as: None }, old_copies, ..Settings::default() })
     }
 
     fn engine() -> (Engine, Ctx) {
@@ -3889,7 +3938,8 @@ mod tests {
         }
         let outside = std::fs::canonicalize(dir.join("elsewhere")).unwrap();
         std::fs::write(outside.join("secret.txt"), "not yours").unwrap();
-        let c = Ctx::new(Settings { roots: Roots { read: Some(dir.join("in")), write: Some(dir.join("out")) }, ..Settings::default() });
+        let c =
+            Ctx::new(Settings { roots: Roots { read: Some(dir.join("in")), write: Some(dir.join("out")), write_as: None }, ..Settings::default() });
         let mut e = Engine::default();
         e.call("new", &json!({}), &c).unwrap();
         let text = |e: &mut Engine, t: &str| e.call("execute", &json!({"text": t}), &c).map(|r| r.value);
@@ -4074,7 +4124,7 @@ mod tests {
     #[test]
     fn a_saved_xref_path_is_the_path_from_the_drawing() {
         let d = scratch("xrefpath");
-        let roots = || Roots { read: Some(d.join("in")), write: Some(d.join("out")) };
+        let roots = || Roots { read: Some(d.join("in")), write: Some(d.join("out")), write_as: None };
         let ctx = || Ctx::new(Settings { roots: roots(), old_copies: false, ..Settings::default() });
         for f in ["in/refs", "in/plans", "out/refs", "out/plans"] {
             std::fs::create_dir_all(d.join(f)).unwrap();
@@ -4136,6 +4186,45 @@ mod tests {
         // A path outside the folders (the user's own) is kept as it is.
         assert_eq!(r.from_saved(r"C:\Users\someone\site.dwg", &d.join("out/host.dxf")), None);
         assert_eq!(r.from_saved("site.dwg", &d.join("out/host.dxf")), None);
+
+        // (H3) The platform's own layout: a file of its chat's outputs that it reads again is staged at in/outputs/…, a save
+        // lands at out/…, and the chat calls both outputs/… (the engine is told so: write_as "outputs"); a project file is
+        // staged at in/<its path>. The saved paths are the ones between the chat's names, and the host opened again as the
+        // platform opens it (staged at in/outputs/plans/) finds both.
+        let d2 = scratch("xreflayout");
+        let roots2 = || Roots { read: Some(d2.join("in")), write: Some(d2.join("out")), write_as: Some("outputs".into()) };
+        let ctx2 = || Ctx::new(Settings { roots: roots2(), old_copies: false, ..Settings::default() });
+        for f in ["in/outputs/refs", "in/outputs/plans", "in/refs", "out/plans"] {
+            std::fs::create_dir_all(d2.join(f)).unwrap();
+        }
+        std::fs::copy(d.join("in/refs/site.dxf"), d2.join("in/outputs/refs/site.dxf")).unwrap();
+        std::fs::copy(d.join("in/refs/site.dxf"), d2.join("in/refs/base.dxf")).unwrap();
+        let (mut e, c) = (Engine::default(), ctx2());
+        e.call("new", &json!({}), &c).unwrap();
+        for f in ["in/outputs/refs/site.dxf", "in/refs/base.dxf"] {
+            let staged = d2.join(f).to_string_lossy().into_owned();
+            e.call("execute", &json!({"command": "xattach", "params": {"path": staged}}), &c).unwrap();
+        }
+        e.call("save", &json!({"path": "plans/host.dxf"}), &c).unwrap();
+        let text = std::fs::read_to_string(d2.join("out/plans/host.dxf")).unwrap();
+        for path in [r"..\refs\site.dxf", r"..\..\refs\base.dxf"] {
+            assert!(text.lines().any(|l| l.trim() == path), "no line `{path}` in the saved host");
+        }
+        assert!(!text.contains("cadcraft-whiq-xreflayout") && !text.contains(r"outputs\refs"), "the server's folders in the saved host");
+        // (H3) the save leaves the drawing saved: its full paths are put back, and close does not ask to save it again
+        assert!(!state(&e).is_dirty(), "a save that wrote the drawing left it unsaved");
+        e.call("close", &json!({}), &c).unwrap();
+        std::fs::copy(d2.join("out/plans/host.dxf"), d2.join("in/outputs/plans/host.dxf")).unwrap();
+        let (mut e, c) = (Engine::default(), ctx2());
+        e.call("open", &json!({"path": d2.join("in/outputs/plans/host.dxf").to_string_lossy()}), &c).unwrap();
+        let l = e.call("execute", &json!({"command": "xref"}), &c).unwrap().value.to_string();
+        assert_eq!(l.matches("\"status\":\"Loaded\"").count(), 2, "both references found where the platform staged them: {l}");
+        // (H3) -XREF Path takes a path from the drawing's own folder, as AutoCAD reads it (it was read from the roots: outside_root)
+        let r = e.call("execute", &json!({"command": "-xref", "params": {"option": "path", "names": "site", "path": r"..\refs\site.dxf"}}), &c);
+        assert!(r.is_ok(), "{:?}", r.err().map(|e| e.text()));
+        let l = e.call("execute", &json!({"command": "xref"}), &c).unwrap().value.to_string();
+        assert_eq!(l.matches("\"status\":\"Loaded\"").count(), 2, "{l}");
+        let _ = std::fs::remove_dir_all(&d2);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

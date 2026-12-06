@@ -22,6 +22,10 @@ pub enum Access {
 pub struct Roots {
     pub read: Option<PathBuf>,
     pub write: Option<PathBuf>,
+    /// (WHIQ item 53, H3) The name the write root's files have among the read root's (`--automation-write-as`): the platform
+    /// stages a file it wrote and reads again at `<read>/outputs/…`, and saves it to `<write>/…`; both are `outputs/…` to its chat.
+    /// `None`: the two roots hold one layout (what is read from `in/a/x.dwg` is saved to `out/a/x.dwg`).
+    pub write_as: Option<PathBuf>,
 }
 
 /// `a/./b/../c` → `a/c` without touching the disk (for paths that do not exist yet).
@@ -227,17 +231,24 @@ impl Roots {
     }
 
     /// (WHIQ item 53, point 54) `stored`, a full path a drawing keeps to a file inside a root, as the path from the folder of
-    /// `saved` (the drawing's own file, inside a root) to it — each taken as its root lays it out (the roots hold the same
-    /// folders: what is read from `in/a/x.dwg` is saved to `out/a/x.dwg`). In AutoCAD's own form (`..\refs\site.dwg`).
-    /// `None`: not a full path, on another computer, or outside the roots (the user's own path: kept as it is).
+    /// `saved` (the drawing's own file, inside a root) to it, between the names the caller has for the two files: a file of the
+    /// read root by its path there, one of the write root by its path there under [`Roots::write_as`] (H3: the platform's chat
+    /// calls a staged output `in/outputs/refs/site.dxf` and a saved `out/plans/host.dxf` both `outputs/…`, so the path between
+    /// them is `..\refs\site.dxf`). In AutoCAD's own form. `None`: not a full path, on another computer, or outside the roots
+    /// (the user's own path: kept as it is).
     pub fn from_saved(&self, stored: &str, saved: &Path) -> Option<String> {
         let p = Path::new(stored.trim());
         let raw: Vec<&Path> = [&self.read, &self.write].into_iter().flatten().map(PathBuf::as_path).collect();
         if !p.is_absolute() || raw.is_empty() || (cfg!(windows) && network_outside(stored, &raw)) {
             return None;
         }
-        let rel = |q: &Path| {
-            [Self::canon(&self.write), Self::canon(&self.read)].into_iter().flatten().find_map(|r| q.strip_prefix(&r).ok().map(Path::to_path_buf))
+        let rel = |q: &Path| -> Option<PathBuf> {
+            if let Some(w) = Self::canon(&self.write)
+                && let Ok(r) = q.strip_prefix(&w)
+            {
+                return Some(self.write_as.as_ref().map_or_else(|| r.to_path_buf(), |a| a.join(r)));
+            }
+            Self::canon(&self.read).and_then(|rd| q.strip_prefix(&rd).ok().map(Path::to_path_buf))
         };
         let (target, host) = (rel(&real(p))?, rel(&real(saved))?);
         let dir: Vec<Component> = host.parent().map(|d| d.components().collect()).unwrap_or_default();
@@ -474,7 +485,7 @@ mod tests {
     fn roots_confine_reads_and_writes() {
         let d = tmp("roots");
         std::fs::write(d.join("in/a.dxf"), b"x").unwrap();
-        let roots = Roots { read: Some(d.join("in")), write: Some(d.join("out")) };
+        let roots = Roots { read: Some(d.join("in")), write: Some(d.join("out")), write_as: None };
         assert!(roots.resolve("a.dxf", Access::Read).unwrap().ends_with("in/a.dxf"));
         assert!(roots.resolve("b.pdf", Access::Write).unwrap().ends_with("out/b.pdf"));
         let e = roots.resolve("../in/c.pdf", Access::Write).unwrap_err();

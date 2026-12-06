@@ -518,6 +518,13 @@ fn layer_list(p: &Value, key: &str) -> Vec<String> {
     }
 }
 
+/// (WHIQ item 53, H3) An angle kept in radians, in degrees with the fewest decimals that are the same angle: 30, not the
+/// 29.999999999999996 the conversion back gives. Up to 17 decimals (all a double holds); else the conversion as it is.
+fn degrees_shown(rad: f64) -> f64 {
+    let d = rad.to_degrees();
+    (0..=17).find_map(|n| format!("{d:.n$}").parse::<f64>().ok().filter(|x| x.to_radians() == rad)).unwrap_or(d)
+}
+
 fn viewport_json(h: Handle, v: &Viewport) -> Value {
     json!({
         "handle": h.hex(),
@@ -527,7 +534,7 @@ fn viewport_json(h: Handle, v: &Viewport) -> Value {
         "height": v.height,
         "viewCenter": [v.view_center.x, v.view_center.y],
         "viewHeight": v.view_height,
-        "twist": v.view_twist().to_degrees(),
+        "twist": degrees_shown(v.view_twist()),
         "scale": if v.view_height > 0.0 { v.height / v.view_height } else { 0.0 },
         "locked": v.locked,
         "on": v.on,

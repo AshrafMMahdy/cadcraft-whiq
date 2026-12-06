@@ -290,8 +290,9 @@ fn viewport_set_twists_the_view_about_its_centre() {
     // a turn clockwise is kept as its counterclockwise equal
     s.execute("viewport.set", &json!({"handle": vh, "twist": -90})).unwrap();
     assert!((viewport(&s, &vh).twist - 3.0 * std::f64::consts::FRAC_PI_2).abs() < 1e-12);
-    // saved and opened again, in both formats
-    s.execute("viewport.set", &json!({"handle": vh, "twist": 30})).unwrap();
+    // saved and opened again, in both formats; the answer says 30, not the 29.999999999999996 the conversion back gives (H3)
+    let r = s.execute("viewport.set", &json!({"handle": vh, "twist": 30})).unwrap();
+    assert_eq!(r[0]["twist"], json!(30.0), "{r}");
     for name in ["twist.dxf", "twist.dwg"] {
         let d = cadcraft_io::read(&cadcraft_io::write(s.doc().unwrap(), name).unwrap(), name).unwrap();
         let back = d

@@ -291,6 +291,10 @@ pub(crate) struct WhiqArgs {
     /// Writes are confined to this folder; relative names are written there
     #[arg(long, value_name = "DIR", conflicts_with = "connect")]
     pub(crate) automation_write_root: Option<PathBuf>,
+    /// The name the write root's files have among the read root's, where the caller stages a file it wrote and reads again
+    /// (the platform: "outputs"); a path a saved drawing keeps is written between the caller's names for the two files
+    #[arg(long, value_name = "NAME", conflicts_with = "connect")]
+    pub(crate) automation_write_as: Option<PathBuf>,
     /// Saves and exports replace files instead of keeping the old one as OLD_<name>
     #[arg(long, conflicts_with = "connect")]
     pub(crate) automation_no_old_copies: bool,
@@ -334,7 +338,11 @@ impl WhiqArgs {
     pub(crate) fn config(&self) -> cadcraft_mcp::whiq::Config {
         use std::time::Duration;
         let settings = cadcraft_mcp::whiq::docs::Settings {
-            roots: cadcraft_mcp::whiq::files::Roots { read: self.automation_read_root.clone(), write: self.automation_write_root.clone() },
+            roots: cadcraft_mcp::whiq::files::Roots {
+                read: self.automation_read_root.clone(),
+                write: self.automation_write_root.clone(),
+                write_as: self.automation_write_as.clone(),
+            },
             old_copies: !self.automation_no_old_copies,
             author: self.author.clone().filter(|a| !a.trim().is_empty()),
             max_memory_bytes: self.max_memory_mb.map(|m| m.saturating_mul(1024 * 1024)),
@@ -679,6 +687,19 @@ mod tests {
                 assert!(text.contains(f.extension()), "`{sub} {arg}` help `{text}` lacks {}", f.extension());
             }
         }
+    }
+
+    /// (WHIQ item 53, H3) The name the write root's files have among the read root's reaches the engine's roots.
+    #[test]
+    fn mcp_write_as_names_the_write_root_among_the_read_root() {
+        let roots = |a: &[&str]| match parse_args(&std::iter::once("mcp").chain(a.iter().copied()).collect::<Vec<_>>()).unwrap().command {
+            Command::Mcp(m) => m.whiq.config().settings.roots,
+            _ => panic!("not mcp"),
+        };
+        let r = roots(&["--automation-read-root", "/s/in", "--automation-write-root", "/s/out", "--automation-write-as", "outputs"]);
+        assert_eq!(r.write_as, Some(std::path::PathBuf::from("outputs")));
+        assert_eq!(roots(&[]).write_as, None);
+        assert!(parse_args(&["mcp", "--connect", "127.0.0.1:7979", "--automation-write-as", "outputs"]).is_err(), "headless only");
     }
 
     #[test]

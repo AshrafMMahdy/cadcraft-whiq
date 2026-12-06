@@ -535,6 +535,8 @@ fn preview_and_export() {
     let s = m.call("save", json!({"path": "plan.dwg", "version": 2018}));
     assert!(std::fs::read(m.dir.join("out/plan.dwg")).unwrap().starts_with(b"AC1032"));
     assert_eq!(s["documents_touched"]["saved"][0]["path"].as_str().map(|p| p.ends_with("plan.dwg")), Some(true), "{s}");
+    // (WHIQ item 53, H3) named by its path in the server's folders, never the folders (it showed `\\?\plans\host.dxf` on Windows)
+    assert_eq!(s["documents_touched"]["saved"][0]["path"], "plan.dwg", "{s}");
     let e = m.call("save", json!({"path": "plan.svg", "space": "all"}));
     let spaces: Vec<&str> = e["saved"].as_array().unwrap().iter().filter_map(|x| x["space"].as_str()).collect();
     assert_eq!(spaces, ["Model", "Layout1", "Layout2"], "{e}");

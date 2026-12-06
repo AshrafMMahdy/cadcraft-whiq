@@ -1217,7 +1217,11 @@ fn worker_loop(shared: &Shared, rx: mpsc::Receiver<Work>) {
                     }
                 };
                 // (the marks hold the drawings as they were: let them go before anything else, a release for memory included)
-                let docs_touched = super::docs::touched(&marks, &engine.marks(), active.as_deref(), engine.active_handle().as_deref());
+                // (WHIQ item 53, H3) named by the paths in this server's folders, as the rest of the answer
+                let docs_touched = super::docs::touched(&marks, &engine.marks(), active.as_deref(), engine.active_handle().as_deref()).map(|mut t| {
+                    shared.config.settings.roots.hide_value(&mut t);
+                    t
+                });
                 drop(marks);
                 let r = match (r, docs_touched) {
                     (Ok(mut reply), Some(t)) => {

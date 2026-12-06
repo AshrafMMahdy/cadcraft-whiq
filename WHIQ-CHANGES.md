@@ -494,3 +494,10 @@ agent is given, 3 control) and `evict`, the platform's. No old name answers (own
   caller cannot match against the folder it staged the file in (owner, 2026-12-05).
 - `viewport.set` takes `twist`: the view turned on the sheet about its centre, counterclockwise in degrees, as AutoCAD's DVIEW
   TWist sets it (owner, 2026-12-05). Kept as 0 to 360; refused on a locked viewport; saved and read back in DXF and DWG.
+- (H3, the Windows retest on the platform) The path a saved drawing keeps is the path between the CALLER's names for the two
+  files: `--automation-write-as <name>` says what the caller calls the write root among the files it reads (the platform:
+  `outputs`, where it stages a written file it reads again). A host saved to out/plans with a reference staged at
+  in/outputs/refs holds `..\refs\site.dxf` (it held `..\outputs\refs\site.dxf`, not found when opened again). A save that
+  wrote the drawing leaves it saved (it answered dirty: true, and close refused). `-xref path` reads a relative path from the
+  drawing's own folder, as AutoCAD does. `documents_touched` names files by their paths in the folders (no `\\?\` left).
+  viewport.set answers the twist in the fewest decimals that are the same angle (30, not 29.999999999999996).
