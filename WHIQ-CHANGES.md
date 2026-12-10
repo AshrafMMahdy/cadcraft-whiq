@@ -536,3 +536,6 @@ agent is given, 3 control) and `evict`, the platform's. No old name answers (own
   - `overwrite` is an argument of save and render (render's output files: now in its schema), refused on any other tool (it was a
     global argument every tool took and most ignored).
   - Tests: `a_params_doc_names_its_keys`, `a_param_the_doc_does_not_name_is_refused_in_words`, `overwrite_only_where_a_tool_writes`.
+- **Item 64.3 (owner, 2026-12-10).** list_commands takes `query` (it was `filter`) and `offset` besides `limit` and `continue_from`,
+  and answers {items, total, offset} (it was `commands`), as the five engines now do. Test:
+  `list_commands_is_searched_and_paged_as_in_every_engine`; the CLI's headless test uses the tool `new` (new_drawing went in 29.9).

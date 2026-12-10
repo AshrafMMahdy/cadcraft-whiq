@@ -680,7 +680,7 @@ make a drawing active and answer its `document` handle — pass it as `document`
 the active one); open also says what a save would drop (`would_drop`). inspect reads it: the summary (units, layouts, layers, blocks, \
 title blocks) and, by section, every text, dimension value, title-block attribute, entity, layer, block and layout, a take-off of \
 quantities, or find for text and names. render draws a space as SVG (tiles, windows, layers on/off) or a PNG to look at. Every change \
-is a command, run with execute or many in one call with batch (all or nothing unless keepGoing): list_commands {filter: \"dim\"} \
+is a command, run with execute or many in one call with batch (all or nothing unless keepGoing): list_commands {query: \"dim\"} \
 gives a command's params. The common ones: line {points} · pline {points, closed} · circle {center, radius} · arc · text {at, text, \
 height} · mtext · hatch · dimlinear · insert {name, at, attribs} · move / copy / rotate / scale / mirror {handles, …} · erase \
 {handles} · textedit {handle, text} · properties.set {handles, layer, color, …} · layer.new / layer.set / layer.delete / \

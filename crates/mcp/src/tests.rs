@@ -177,11 +177,11 @@ fn query_entities_pages_and_windows_by_geometry() {
 #[test]
 fn list_commands_filter_matches_names_not_docs() {
     let mut s = Server::new(Box::new(Headless::default()));
-    let r = tool(&mut s, "list_commands", json!({"filter": "circle"}));
+    let r = tool(&mut s, "list_commands", json!({"query": "circle"}));
     let ids: Vec<&str> = r.as_array().unwrap().iter().filter_map(|c| c["id"].as_str()).collect();
     assert!(ids.contains(&"circle"), "{ids:?}");
     assert!(!ids.contains(&"qselect"), "QSELECT only mentions circles in its docs: {ids:?}");
-    let r = tool(&mut s, "list_commands", json!({"filter": "pl"}));
+    let r = tool(&mut s, "list_commands", json!({"query": "pl"}));
     assert!(r.as_array().unwrap().iter().any(|c| c["id"] == "pline"), "aliases and ids match");
 }
 

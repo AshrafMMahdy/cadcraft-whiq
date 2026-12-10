@@ -63,8 +63,8 @@ pub fn definitions() -> Vec<Value> {
     let writes = json!({"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false});
     let boxes = json!({"type": ["string", "array"], "description": "A LIST of block names whose references are drawn as one outline box of their extents each instead of their contents (pictures and PDF; the picture limit in the instructions)"});
     vec![
-        json!({"name": "list_commands", "description": "The CADCraft commands execute and batch run: id, label, aliases and parameter docs; filter by a substring of the id, label or an alias. 300 a page (limit sets another; continue_from for the next).",
-            "inputSchema": {"type": "object", "properties": {"filter": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "description": "Commands a page (default 300)"}}}, "annotations": ro}),
+        json!({"name": "list_commands", "description": "The CADCraft commands execute and batch run, as {items, total, offset}: id, label, aliases and parameter docs; `query` is a substring of the id, label or an alias. 300 a page (limit sets another; offset, or the continue_from an answer gave, for the next).",
+            "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "A substring of the id, label or an alias"}, "offset": {"type": "integer", "minimum": 0, "description": "Skip this many commands"}, "limit": {"type": "integer", "minimum": 1, "description": "Commands a page (default 300)"}}}, "annotations": ro}),
         json!({"name": "execute", "description": "Run one CADCraft command by id with its params — every menu and command-line action of AutoCAD the engine has is a command (list_commands names them and says their params). E.g. {command: \"line\", params: {points: [[0,0],[10,0]]}}, circle {center, radius}, pline {points, closed}, text {at, text, height}, mtext, hatch, dimlinear, insert {name, at, attribs}, move / copy / rotate / scale / mirror {handles, …}, erase {handles}, textedit {handle, text}, properties.set {handles, layer, color, …}, layer.new / layer.set / layer.delete / layer.current {name, …}, rename {table: layer|block|…, from, to}, block {name, base, handles}, attedit {handle | handles | block, values: {TAG: value}}, blocks.delete {name} (its references too), purge, layout.set {name} (the space the next commands draw in), undo. Or {text}: one line typed at the command line (a command's prompts answered in turn; several lines run as a script). A command that fails leaves nothing of itself. Opening, creating, saving and closing a drawing are the tools open, new, save and close.",
             "inputSchema": {"type": "object", "properties": {"document": doc, "command": {"type": "string", "description": "The command's id (list_commands)"}, "params": {"type": "object", "description": "The command's parameters"},
                 "text": {"type": "string", "description": "A command line instead of command and params"}}},
@@ -340,7 +340,9 @@ impl Engine {
             "execute" => self.execute(a, ctx),
             "batch" => self.batch(a, ctx),
             "list_commands" => {
-                let f = s(a, "filter").map(str::to_ascii_lowercase);
+                // (item 64.3, owner 2026-12-10: one way in the five engines — query, offset, limit, continue_from — and one answer,
+                // {items, total, offset})
+                let f = s(a, "query").map(str::to_ascii_lowercase);
                 let session = Session::new();
                 let all: Vec<Value> = cadcraft_engine::command_specs()
                     .iter()
@@ -357,10 +359,10 @@ impl Engine {
                     })
                     .map(|c| json!({"id": c["id"], "label": c["label"], "aliases": c["aliases"], "params": c["params"]}))
                     .collect();
-                let from = usize_arg(a, "continue_from", 0);
+                let from = usize_arg(a, "offset", usize_arg(a, "continue_from", 0));
                 // AGREED LIMIT (owner, 2026-11-28): 300 commands a page when no limit is given (the description says it; 0 is refused, it
                 // answered none and the same continue_from for ever) — why: item 26 rule 4, "Defaults - agreed" — arbitrary by agreement.
-                Ok(Reply::json(Value::Object(read::page("commands", all, from, usize_arg(a, "limit", 300)))))
+                Ok(Reply::json(Value::Object(read::page("items", all, from, usize_arg(a, "limit", 300)))))
             }
             other => Err(ToolError::new(code::NOT_FOUND, format!("unknown tool `{other}`"), "call tools/list")),
         }
@@ -1626,7 +1628,7 @@ fn edit_ops(doc: &mut Doc, before: &Before, all: &[Value], atomic: bool, one: bo
                 }
                 // (item 64.1: a param the command's doc does not name is refused; it was dropped without a word)
                 cadcraft_engine::cmd::check_params(id, &p)
-                    .map_err(|m| ToolError::new(code::INVALID_ARGUMENT, m, "list_commands {filter: the command} names its params"))?;
+                    .map_err(|m| ToolError::new(code::INVALID_ARGUMENT, m, "list_commands {query: the command} names its params"))?;
                 confine_paths(id, &mut p, ctx, s.state().ok().and_then(|st| st.path.clone()).as_deref())?;
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.execute(id, &p)))
                     .map_err(|_| {
@@ -3699,6 +3701,21 @@ mod tests {
     }
 
     // ------------------------------------------------------------------ item 29.9: the shared vocabulary
+
+    /// Item 64.3 (owner 2026-12-10): list_commands as in the five engines — query, offset, limit, continue_from — answering
+    /// {items, total, offset}; `filter` went.
+    #[test]
+    fn list_commands_is_searched_and_paged_as_in_every_engine() {
+        let (mut e, c) = engine();
+        let v = e.call("list_commands", &json!({"query": "dim", "offset": 1, "limit": 2}), &c).unwrap().value;
+        assert!(v["items"].as_array().unwrap().len() == 2 && v["total"].as_u64().unwrap() > 2 && v["offset"] == 1, "{v}");
+        let all = e.call("list_commands", &json!({"query": "dim"}), &c).unwrap().value;
+        assert_eq!(v["items"][0], all["items"][1], "offset skips");
+        // (the runtime refuses an argument the schema does not list: `filter` is not in it)
+        let def = definitions().into_iter().find(|d| d["name"] == "list_commands").unwrap();
+        let props = def["inputSchema"]["properties"].as_object().unwrap();
+        assert!(props.contains_key("query") && props.contains_key("offset") && props.contains_key("limit") && !props.contains_key("filter"), "{def}");
+    }
 
     /// The tools are the vocabulary the craft engines share, and no old name answers (owner 2026-11-14).
     #[test]

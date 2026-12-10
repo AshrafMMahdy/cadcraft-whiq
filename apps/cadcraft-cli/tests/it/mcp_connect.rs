@@ -47,8 +47,8 @@ fn connect_without_address_fails_before_serving() {
 
 #[test]
 fn no_connect_still_serves_headless() {
-    // WHIQ: the headless engine starts with no drawing; new_drawing (id 3) opens one first.
-    let new = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"new_drawing","arguments":{}}}"#;
+    // WHIQ: the headless engine starts with no drawing; new (id 3) opens one first (new_drawing was its name before item 29.9).
+    let new = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"new","arguments":{}}}"#;
     // The unsaved drawing is auto-saved on hang-up: into a scratch write root, not the source tree.
     let root = std::env::temp_dir().join(format!("cadcraft-mcp-headless-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&root);
