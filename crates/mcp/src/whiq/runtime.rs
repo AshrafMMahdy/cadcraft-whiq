@@ -860,6 +860,16 @@ pub fn serve(config: Config, input: impl BufRead + Send + 'static, output: impl 
                     continue;
                 }
                 match contract::normalize_tool_name(&asked, &names) {
+                    // (item 64.1: a control tool's arguments are checked as every tool's: one it does not take is refused)
+                    Some(name)
+                        if CONTROL_TOOLS.contains(&name.as_str())
+                            && let Some(Err((reason, next))) = defs
+                                .iter()
+                                .find(|d| d["name"] == name.as_str())
+                                .map(|d| contract::normalize_args(&d["inputSchema"], args.as_object().unwrap_or(&serde_json::Map::new()))) =>
+                    {
+                        shared.write(&json!({"jsonrpc": "2.0", "id": id, "result": failure(&ToolError::new(code::INVALID_ARGUMENT, format!("{name}: {reason}"), next))}));
+                    }
                     Some(name) if CONTROL_TOOLS.contains(&name.as_str()) => {
                         let r = match name.as_str() {
                             "server_status" => tool_value(Ok(Reply::json(shared.status()))),
@@ -872,26 +882,18 @@ pub fn serve(config: Config, input: impl BufRead + Send + 'static, output: impl 
                             }
                             _ => shared.job_status(&args),
                         };
-                        let mut r = r;
-                        // (item 26, B28: a tool name read as another is said)
-                        if name != asked
-                            && let Some(sc) = r.get_mut("structuredContent").and_then(Value::as_object_mut)
-                        {
-                            let w = sc.entry("warnings").or_insert_with(|| json!([]));
-                            if let Some(a) = w.as_array_mut() {
-                                a.insert(0, json!(format!("tool `{asked}` was read as `{name}`")));
-                            }
-                        }
                         shared.write(&json!({"jsonrpc": "2.0", "id": id, "result": r}));
                     }
                     Some(name) => {
                         let schema = defs.iter().find(|d| d["name"] == name.as_str()).map(|d| d["inputSchema"].clone()).unwrap_or(json!({}));
                         let obj = args.as_object().cloned().unwrap_or_default();
-                        let (mut fitted, mut warnings) = contract::normalize_args(&schema, &obj);
-                        // (item 26, B28: a tool name read as another — `preview` as render — is said, as GridCraft and DeckCraft say it)
-                        if name != asked {
-                            warnings.insert(0, format!("tool `{asked}` was read as `{name}`"));
-                        }
+                        let (mut fitted, warnings) = match contract::normalize_args(&schema, &obj) {
+                            Ok(fit) => fit,
+                            Err((reason, next)) => {
+                                shared.write(&json!({"jsonrpc": "2.0", "id": id, "result": failure(&ToolError::new(code::INVALID_ARGUMENT, format!("{name}: {reason}"), next))}));
+                                continue;
+                            }
+                        };
                         for k in contract::GLOBAL_ARGS {
                             if let Some(v) = obj.get(*k) {
                                 fitted.insert((*k).to_string(), v.clone());

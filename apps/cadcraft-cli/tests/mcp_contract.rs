@@ -281,7 +281,7 @@ fn tools_list_names_every_tool_with_file_annotations() {
         assert_eq!(m.error(old, json!({}))["code"], "not_found", "{old}");
     }
     // Forgiving names and arguments.
-    let st = m.call("status", json!({}));
+    let st = m.call("server_status", json!({}));
     assert_eq!(st["server"], "cadcraft");
 }
 
@@ -1036,11 +1036,12 @@ fn item26_review_paging_refusals_bounds_and_defaults() {
     assert_eq!(r["failed"], 1, "{r}");
     assert_eq!(r["failed_commands"][0]["op"], "textedit", "{r}");
     assert_eq!(r["failed_commands"][0]["index"], 1, "{r}");
-    // (8) an error keeps the argument warnings; a tool name read as another is said.
+    // (8) names as listed (item 64, rule A): a misspelt argument or another name for a tool is refused with the closest names.
     let e = m.error("batch", json!({"comands": []}));
-    assert!(e["warnings"].to_string().contains("did you mean `commands`"), "{e}");
-    let r = m.call("status", json!({}));
-    assert!(r["warnings"].to_string().contains("tool `status` was read as `server_status`"), "{r}");
+    assert!(e["reason"].as_str().unwrap().contains("`comands` is not an argument") && e["next_step"].as_str().unwrap().contains("send it as commands"), "{e}");
+    let e = m.error("status", json!({}));
+    assert_eq!(e["code"], "not_found", "{e}");
+    assert!(e["closest"].to_string().contains("server_status"), "{e}");
     // (1) a system variable outside its range is refused in words, not held to it.
     let e = m.error("batch", json!({"commands": [{"command": "setvar", "params": {"name": "MAXARRAY", "value": 5}}]}));
     assert!(e.to_string().contains("MAXARRAY takes 100 to 10000000"), "{e}");

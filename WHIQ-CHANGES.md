@@ -501,3 +501,23 @@ agent is given, 3 control) and `evict`, the platform's. No old name answers (own
   wrote the drawing leaves it saved (it answered dirty: true, and close refused). `-xref path` reads a relative path from the
   drawing's own folder, as AutoCAD does. `documents_touched` names files by their paths in the folders (no `\\?\` left).
   viewport.set answers the twist in the fewest decimals that are the same angle (30, not 29.999999999999996).
+
+## Item 64 (2026-12-10): a param or argument the call does not take is refused in words; names as listed
+
+- **64.1, a command param its doc does not name is refused** (it was dropped without a word), naming the params the command takes
+  (`cmd::check_params`, run by `execute` and `batch` before the command): `param_keys` reads a doc's keys — its `{…}` groups and their
+  alternatives, groups inside a remark's parentheses, keys after the group, `base | baseHandle+index`; a doc that is not of that form
+  (prose, "as PROPERTIES.SET") or that is open (`{mode, ...}`, `<DimStyle fields or DIM* variables: values>`) is not checked by name.
+  `handle` counts as one of `handles` (the selection helper reads both). `blocks_as_boxes` given to a command that does not draw it is
+  refused with the way to the `save` tool, as the picture commands refused it. Docs that left out params their commands read now name
+  them (found by reading the code and by logging, through the engine, MCP and contract suites, every param a doc did not name): `dim`
+  (as dimlinear), `pline` (`points`), `select` (`aperture`, `fence`), `gradient` (`associative`, `separate`, `style`), `layout`
+  (`viewport`), `xattach` (`type`), `plot` / `exportpdf` (`device`, `width`, `height`, `margins`, `layouts`, `pages`, `layers`,
+  `offLayers`, `links`, `hyperlinks`, `title`, `text`, `plotStyleTable`, `compress`, `blocks_as_boxes`).
+- **Rule A (owner, 2026-11-28), names as listed**: a tool or an argument by its exact name. Tool aliases (`status`, `load`, `preview`,
+  `run`…), names in another case or spelling, argument synonyms (`file` for `path`, `cmd`, `offset` for `continue_from`…) and an
+  unknown argument (dropped with a warning) are refused with the closest names, nothing done; the control tools' arguments are checked
+  the same way. Command names stay AutoCAD's (LINE = line, L = line at the command line).
+- Tests: `cmd::whiq_param_tests` (the doc reader, the refusal, every doc read without a key twice); `contract::tests::names_are_taken_exactly`,
+  `arguments_are_taken_by_their_names_and_refused_in_type`; `mcp_contract` (a misspelt argument and an alias refused); the picture
+  tests plot PNG with `device` (an `output` given to plot was replaced by the device's own without a word: refused now).

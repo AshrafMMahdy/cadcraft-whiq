@@ -212,6 +212,103 @@ pub fn command_specs() -> &'static [CommandSpec] {
     })
 }
 
+/// WHIQ (item 64.1): the parameter names a command's params doc names: the keys of its `{…}` groups (alternatives `{a} | {b}`
+/// and groups inside a remark's parentheses included; a key is a name followed by `?`, `:`, `,`, `}`, `|` or `(`), and keys after
+/// the last group (`{path}, at?: [x,y]`). None for a doc that is not of that form (empty, "as PROPERTIES.SET…", "interactive…")
+/// or that is open (`{mode, ...}`): such a command's params are not checked by name. The answer part (after `→`) is not read.
+pub fn param_keys(doc: &str) -> Option<Vec<String>> {
+    let doc = doc.split('→').next().unwrap_or("");
+    if !doc.trim_start().starts_with('{') {
+        return None;
+    }
+    let chars: Vec<char> = doc.chars().collect();
+    let (mut keys, mut stack, mut prev, mut i, mut quoted): (Vec<String>, Vec<char>, char, usize, bool) = (vec![], vec![], '{', 0, false);
+    while i < chars.len() {
+        let ch = chars[i];
+        if quoted {
+            quoted = ch != '"';
+            i += 1;
+            continue;
+        }
+        match ch {
+            '"' => quoted = true,
+            '{' | '[' | '(' => {
+                stack.push(ch);
+                prev = ch;
+            }
+            '}' | ']' | ')' => {
+                stack.pop();
+                prev = ch;
+            }
+            _ => {}
+        }
+        if matches!(ch, '"' | '{' | '[' | '(' | '}' | ']' | ')') {
+            i += 1;
+            continue;
+        }
+        let key_context = match stack.split_last() {
+            None => prev == ',',
+            Some((last, outer)) => *last == '{' && outer.iter().all(|c| *c == '('),
+        };
+        // an open doc: `{mode, ...}` or a placeholder for many keys (`<DimStyle fields or DIM* variables: values>`)
+        if key_context && (ch == '.' && chars.get(i + 1) == Some(&'.') || ch == '…' || ch == '<') && matches!(prev, ',' | '{' | '|') {
+            return None;
+        }
+        if key_context && (ch.is_ascii_alphabetic() || ch == '_') {
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            let ident: String = chars[start..i].iter().collect();
+            let optional = chars.get(i) == Some(&'?');
+            let mut k = i + usize::from(optional);
+            while chars.get(k) == Some(&' ') {
+                k += 1;
+            }
+            // (`baseHandle+index`: two keys given together)
+            let at_key = matches!(prev, '{' | ',' | '|' | '+');
+            if optional || (at_key && chars.get(k).is_none_or(|c| matches!(c, ':' | ',' | '}' | '|' | '(' | '+'))) {
+                if !keys.contains(&ident) {
+                    keys.push(ident);
+                }
+            }
+            prev = 'x';
+            i += usize::from(optional);
+            continue;
+        }
+        if !ch.is_whitespace() {
+            prev = ch;
+        }
+        i += 1;
+    }
+    Some(keys)
+}
+
+/// WHIQ (item 64.1): `p` against command `id`'s params doc: a param the doc does not name is refused in words, naming the ones the
+/// command takes (it was dropped without a word). `handle` counts as one of `handles` (the selection helper reads both). A command
+/// whose doc names no params by name (see [`param_keys`]) is not checked here.
+pub fn check_params(id: &str, p: &Value) -> std::result::Result<(), String> {
+    let (Some(spec), Some(obj)) = (find_command(id), p.as_object()) else { return Ok(()) };
+    let Some(keys) = param_keys(spec.params) else { return Ok(()) };
+    for k in obj.keys() {
+        let named = keys.iter().any(|x| x == k) || (k == "handle" && keys.iter().any(|x| x == "handles"));
+        if !named && k == "blocks_as_boxes" {
+            // (the save tool's option: a command that draws a picture without it is told where it is taken, as picture_fits tells it)
+            return Err(format!(
+                "`{id}` does not draw blocks as boxes (it would count the block pieces as boxes but draw their contents): no picture was made and no file was written. Call the `save` tool with a path ending .pdf, .svg or .png and blocks_as_boxes: [block names] (or `render` with the same arguments), and call again"
+            ));
+        }
+        if !named {
+            return Err(if keys.is_empty() {
+                format!("`{k}` is not a param of `{id}` (it takes none); nothing was done")
+            } else {
+                format!("`{k}` is not a param of `{id}` (it takes: {}); nothing was done", keys.join(", "))
+            });
+        }
+    }
+    Ok(())
+}
+
 pub fn find_command(id: &str) -> Option<&'static CommandSpec> {
     let l = id.to_ascii_lowercase();
     command_specs().iter().find(|c| c.id == l)
@@ -323,5 +420,49 @@ pub(crate) fn free_name(first: usize, name: impl Fn(usize) -> String, taken: imp
             return n;
         }
         i += 1;
+    }
+}
+
+#[cfg(test)]
+mod whiq_param_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Item 64.1: the keys of the docs as they are written, alternatives, remarks and keys after the group included; an open or
+    /// prose doc is not checked by name.
+    #[test]
+    fn a_params_doc_names_its_keys() {
+        let keys = |d: &str| param_keys(d).map(|k| k.join(","));
+        assert_eq!(keys("{p1, p2, at, rotation? (degrees; default: horizontal), text?} | {object: hex, at} (associative)").as_deref(), Some("p1,p2,at,rotation,text,object"));
+        assert_eq!(keys("{points?: [[x,y]] (internal points) and/or handles?: [hex] (closed objects), pattern?: \"ANSI31\" (built in)}").as_deref(), Some("points,handles,pattern"));
+        assert_eq!(keys("{add?: [handles], remove?: [handles]} (or {handles, mode?: \"add\"|\"remove\"})").as_deref(), Some("add,remove,handles,mode"));
+        assert_eq!(keys("{path | data: base64, name?: \"x.dwg\"} (DXF or DWG), at?: [x,y] (default 0,0), scale?: (default 1) → {imported}").as_deref(), Some("path,data,name,at,scale"));
+        assert_eq!(keys("{vertices: [[x,y] | {p:[x,y], bulge}] | points: [[x,y]], closed?}").as_deref(), Some("vertices,points,closed"));
+        assert_eq!(keys("{}").as_deref(), Some(""));
+        assert_eq!(keys("{mode: distance|radius, ...}"), None, "an open doc");
+        assert_eq!(keys("{handles?, <DimStyle fields or DIM* variables: values>, clear?: bool}"), None, "a placeholder for many keys");
+        assert_eq!(keys("{handles?, base | baseHandle+index, angle (degrees) | to, copy?}").as_deref(), Some("handles,base,baseHandle,index,angle,to,copy"));
+        assert_eq!(keys("as PROPERTIES.SET, leaving out locked layers"), None);
+        assert_eq!(keys(""), None);
+    }
+
+    #[test]
+    fn a_param_the_doc_does_not_name_is_refused_in_words() {
+        assert!(check_params("circle", &json!({"center": [0, 0], "radius": 5})).is_ok());
+        let e = check_params("circle", &json!({"center": [0, 0], "radius": 5, "colour": "red"})).unwrap_err();
+        assert!(e.contains("`colour` is not a param of `circle`") && e.contains("radius"), "{e}");
+        assert!(check_params("erase", &json!({"handle": "1A"})).is_ok(), "one handle for `handles`");
+        assert!(check_params("u", &json!({"x": 1})).unwrap_err().contains("it takes none"));
+        // every command's doc reads: none names a key twice, and the hatch dialog's commands name theirs
+        for c in command_specs() {
+            if let Some(k) = param_keys(c.params) {
+                let mut d = k.clone();
+                d.dedup();
+                assert_eq!(d.len(), k.len(), "{}", c.id);
+            }
+        }
+        for k in ["points", "handles", "pattern", "scale", "origin", "style"] {
+            assert!(param_keys(find_command("hatch").unwrap().params).unwrap().iter().any(|x| x == k), "hatch {k}");
+        }
     }
 }

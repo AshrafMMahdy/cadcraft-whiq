@@ -1623,6 +1623,9 @@ fn edit_ops(doc: &mut Doc, before: &Before, all: &[Value], atomic: bool, one: bo
                     )
                     .with("closest", json!(super::contract::closest(id, ids, 5))));
                 }
+                // (item 64.1: a param the command's doc does not name is refused; it was dropped without a word)
+                cadcraft_engine::cmd::check_params(id, &p)
+                    .map_err(|m| ToolError::new(code::INVALID_ARGUMENT, m, "list_commands {filter: the command} names its params"))?;
                 confine_paths(id, &mut p, ctx, s.state().ok().and_then(|st| st.path.clone()).as_deref())?;
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.execute(id, &p)))
                     .map_err(|_| {
@@ -2378,7 +2381,7 @@ mod tests {
             ("export", json!({"path": "plan.svg"})),
             ("export", json!({"path": "x.pdf"})),
             ("plot", json!({"layout": "Model", "path": "x.pdf"})),
-            ("plot", json!({"layout": "Model", "output": "png", "path": "x2.png"})),
+            ("plot", json!({"layout": "Model", "device": "CADCraft PNG", "path": "x2.png"})),
             ("plot", json!({"layouts": ["Model"], "path": "x3.pdf"})),
             ("publish", json!({"path": "pub", "layouts": ["Model"]})),
             ("pdfbook", json!({"path": "book.pdf"})),
