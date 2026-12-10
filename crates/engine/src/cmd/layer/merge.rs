@@ -157,8 +157,8 @@ pub(super) fn run_laymrg(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// `laydel {names: [...] | name}`: delete the layers and every object on them.
 pub(super) fn run_laydel(s: &mut Session, p: &Value) -> Result<Value> {
-    let mut names = names_param(p, "names");
-    names.extend(names_param(p, "name"));
+    // (review of item 64, rule A: `name` was another name for `names`)
+    let names = names_param(p, "names");
     let sources = resolve_sources(s.doc()?, "laydel", &names, true)?;
     let set = lower_set(&sources);
     let d = s.doc_mut()?;

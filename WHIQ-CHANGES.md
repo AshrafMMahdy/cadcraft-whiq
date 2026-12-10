@@ -524,3 +524,15 @@ agent is given, 3 control) and `evict`, the platform's. No old name answers (own
 - **Found by item 64's before / after test**: `setvar` without a value was refused with "`value` is required" and nothing more; an
   agent reading INSUNITS had no way named. AutoCAD's SETVAR without a new value shows the current one; here reading is `getvar`'s,
   and the refusal names it. Test: `setvar_without_a_value_names_getvar`.
+- **Item 64's blind review, fixed.**
+  - The params-doc reader (`param_keys`) reads every input form (it stopped at the first `→`, so mlstyle's, cal's and others' second
+    forms were refused), the answer after each `→` left out; a value's alternatives are no keys (`option: new|copy|delete` had
+    `copy` and `delete` taken in silence); an alternative key is (`file?: path | text?: …`, `area + length|breadth`); `(+ base?)` is
+    read; a `<layout>` value no longer leaves count, countlist, counttable, qselect and pagesetup unchecked; a group in a remark's
+    parentheses is read. Docs made plain where they were ambiguous (copy's from / to, volume.measure's handle, hatch's handles,
+    answers' alternatives written "or").
+  - viewport.set names `handles` (the selection helper reads it); laydel's `name` (another name for `names`) went; -vports names
+    `layout`.
+  - `overwrite` is an argument of save and render (render's output files: now in its schema), refused on any other tool (it was a
+    global argument every tool took and most ignored).
+  - Tests: `a_params_doc_names_its_keys`, `a_param_the_doc_does_not_name_is_refused_in_words`, `overwrite_only_where_a_tool_writes`.

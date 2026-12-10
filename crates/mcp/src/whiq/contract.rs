@@ -12,8 +12,9 @@
 
 use serde_json::{Map, Value, json};
 
-/// Arguments every tool accepts besides its own: the same in every craft app (CONTRACT-PARITY.md).
-pub const GLOBAL_ARGS: &[&str] = &["caller", "async", "overwrite"];
+/// Arguments every tool accepts besides its own: the same in every craft app (CONTRACT-PARITY.md). (Review of item 64: `overwrite` is
+/// an argument of the tools that write a file, save and render, in their schemas; on any other tool it was taken and did nothing.)
+pub const GLOBAL_ARGS: &[&str] = &["caller", "async"];
 
 /// The error codes an agent can branch on: the same set in WordCraft, GridCraft and DeckCraft
 /// (CONTRACT-PARITY.md). Every error a tool answers carries one of these.
@@ -297,7 +298,9 @@ pub fn normalize_args(schema: &Value, args: &Map<String, Value>) -> Result<(Map<
         names.sort_unstable();
         names.dedup();
         let near = closest(k, props.keys().map(String::as_str), 2);
-        let next = if near.is_empty() {
+        let next = if k == "overwrite" {
+            "leave it out: this tool writes no file (save and render write one)".to_string()
+        } else if near.is_empty() {
             format!("the tool takes: {}", names.join(", "))
         } else {
             format!("send it as {} (the tool takes: {})", near.join(" or "), names.join(", "))
@@ -461,6 +464,16 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
+
+    /// Review of item 64: `overwrite` is an argument of the tools that write a file (save, render), refused on any other.
+    #[test]
+    fn overwrite_only_where_a_tool_writes() {
+        let reads = json!({"type": "object", "properties": {"handle": {"type": "string"}}});
+        let e = normalize_args(&reads, json!({"overwrite": true}).as_object().unwrap()).unwrap_err();
+        assert!(e.0.contains("`overwrite` is not an argument") && e.1.contains("writes no file"), "{e:?}");
+        let writes = json!({"type": "object", "properties": {"path": {"type": "string"}, "overwrite": {"type": "boolean"}}});
+        assert!(normalize_args(&writes, json!({"overwrite": true}).as_object().unwrap()).is_ok());
+    }
     #[test]
     fn names_are_taken_exactly() {
         let known: Vec<String> = ["inspect", "server_status", "render", "execute"].iter().map(|s| s.to_string()).collect();

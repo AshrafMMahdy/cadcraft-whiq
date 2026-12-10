@@ -51,7 +51,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("copy", "Copy", run_copy)
             .menu(&["Modify", "Copy"])
             .alias(&["co", "cp"])
-            .params("{handles?, delta: [dx,dy] | from,to, count?: n}")
+            .params("{handles?, delta?: [dx,dy] | from?: [x,y], to?: [x,y] (delta, or from and to), count?: n}")
             .interactive(|_| Ok(Box::new(DisplaceM::new(Op::Copy)))),
         CommandSpec::new("rotate", "Rotate", run_rotate)
             .menu(&["Modify", "Rotate"])

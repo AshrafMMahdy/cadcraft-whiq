@@ -70,7 +70,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{p1?, p2?, layout?}")
             .interactive(|s| Ok(super::view::model_vports(s, Some(4)).unwrap_or_else(|| Box::new(MviewM::new(4, false))))),
         CommandSpec::new("viewport.set", "Viewport Properties", run_viewport_set).params(
-            "{handle? (default: selected viewports), scale?: paper units per model unit | \"1:50\", viewHeight?, center?: [x,y], twist?: degrees counterclockwise (the view turned on the sheet about its centre, as DVIEW TWist; 0 square), locked?, freeze?: [layer], thaw?: [layer], colors?: {layer: color | null}}",
+            "{handles? (default: selected viewports; one is `handle`), scale?: paper units per model unit | \"1:50\", viewHeight?, center?: [x,y], twist?: degrees counterclockwise (the view turned on the sheet about its centre, as DVIEW TWist; 0 square), locked?, freeze?: [layer], thaw?: [layer], colors?: {layer: color | null}}",
         ),
         CommandSpec::new("vplayer", "Viewport Layer Freeze", run_viewport_set)
             .params("{handle?, freeze?: [layer], thaw?: [layer], colors?: {layer: color (\"red\" | 1..255 | \"r,g,b\") | null to clear}} (typed: option prompts)")

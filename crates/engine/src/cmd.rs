@@ -212,17 +212,32 @@ pub fn command_specs() -> &'static [CommandSpec] {
     })
 }
 
-/// WHIQ (item 64.1): the parameter names a command's params doc names: the keys of its `{…}` groups (alternatives `{a} | {b}`
-/// and groups inside a remark's parentheses included; a key is a name followed by `?`, `:`, `,`, `}`, `|` or `(`), and keys after
-/// the last group (`{path}, at?: [x,y]`). None for a doc that is not of that form (empty, "as PROPERTIES.SET…", "interactive…")
-/// or that is open (`{mode, ...}`): such a command's params are not checked by name. The answer part (after `→`) is not read.
+/// WHIQ (item 64.1): the parameter names a command's params doc names: the keys of each input form (`{a} | {b}`, every form, the
+/// answer after its `→` left out), a key being a name in key position of the form's object (followed by `?`, `:`, `,`, `}`, `|` or
+/// `(`; `a+b` two keys together; `(+ b?)` one given with the one before). A value (after `:`, up to the next `,`) names no key, so
+/// `option: new|copy|delete` takes `option` only, and `space?: model|<layout>` is a value. None for a doc that is not of that form
+/// (empty, "as PROPERTIES.SET…", "interactive…") or whose object is open (`{mode, ...}`, `{<fields>: values}`): such a command's params
+/// are not checked by name. (Review of item 64: the doc was cut at its first `→`, so a second form's keys were refused; a value's
+/// alternatives were read as keys and taken in silence; a `<layout>` value left the command unchecked.)
 pub fn param_keys(doc: &str) -> Option<Vec<String>> {
-    let doc = doc.split('→').next().unwrap_or("");
     if !doc.trim_start().starts_with('{') {
         return None;
     }
     let chars: Vec<char> = doc.chars().collect();
-    let (mut keys, mut stack, mut prev, mut i, mut quoted): (Vec<String>, Vec<char>, char, usize, bool) = (vec![], vec![], '{', 0, false);
+    let ident_at = |k: usize| -> Option<(String, usize)> {
+        let mut e = k;
+        while e < chars.len() && (chars[e].is_ascii_alphanumeric() || chars[e] == '_') {
+            e += 1;
+        }
+        (e > k && (chars[k].is_ascii_alphabetic() || chars[k] == '_')).then(|| (chars[k..e].iter().collect(), e))
+    };
+    let next_solid = |mut k: usize| -> usize {
+        while chars.get(k).is_some_and(|c| c.is_whitespace()) {
+            k += 1;
+        }
+        k
+    };
+    let (mut keys, mut stack, mut prev, mut i, mut quoted, mut value) = (Vec::<String>::new(), Vec::<char>::new(), ',', 0, false, false);
     while i < chars.len() {
         let ch = chars[i];
         if quoted {
@@ -230,15 +245,52 @@ pub fn param_keys(doc: &str) -> Option<Vec<String>> {
             i += 1;
             continue;
         }
+        // where `:` starts a value and `,` ends it: the top of the doc and the level of its groups (a group in a remark's parentheses,
+        // `(or {handles, mode?})`, too)
+        let group = stack.last() == Some(&'{') && stack.iter().rev().skip(1).all(|c| *c == '(');
+        let top = stack.is_empty() || group;
         match ch {
             '"' => quoted = true,
+            // the answer: up to the next form (`| {`) or the end
+            '→' if stack.is_empty() => {
+                let mut depth = 0i32;
+                i += 1;
+                while i < chars.len() {
+                    match chars[i] {
+                        '{' | '[' | '(' => depth += 1,
+                        '}' | ']' | ')' => depth -= 1,
+                        '|' if depth == 0 && chars.get(next_solid(i + 1)) == Some(&'{') => break,
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                prev = '|';
+                value = false;
+                continue;
+            }
             '{' | '[' | '(' => {
                 stack.push(ch);
+                // a new group (at the top, or in a remark's parentheses) starts with a key
+                if ch == '{' && stack.iter().rev().skip(1).all(|c| *c == '(') {
+                    value = false;
+                }
                 prev = ch;
             }
             '}' | ']' | ')' => {
-                stack.pop();
+                if stack.pop() == Some('{') && stack.iter().all(|c| *c == '(') {
+                    value = false;
+                }
                 prev = ch;
+            }
+            ':' if top => value = true,
+            ',' if top => value = false,
+            // a value's alternatives (`new|copy`) name no key; an alternative key does (`file?: path | text?: its contents`)
+            '|' if top && value => {
+                if let Some((_, e)) = ident_at(next_solid(i + 1))
+                    && (chars.get(e) == Some(&'?') || matches!(chars.get(next_solid(e)), Some(':' | '+')))
+                {
+                    value = false;
+                }
             }
             _ => {}
         }
@@ -246,34 +298,34 @@ pub fn param_keys(doc: &str) -> Option<Vec<String>> {
             i += 1;
             continue;
         }
-        let key_context = match stack.split_last() {
-            None => prev == ',',
-            Some((last, outer)) => *last == '{' && outer.iter().all(|c| *c == '('),
+        let in_parens = !group && stack.iter().any(|c| *c == '{') && {
+            let at = stack.iter().rposition(|c| *c == '{').unwrap_or(0);
+            stack.iter().take(at).all(|c| *c == '(') && stack.iter().skip(at + 1).all(|c| *c == '(')
         };
+        let level = top || in_parens;
         // an open doc: `{mode, ...}` or a placeholder for many keys (`<DimStyle fields or DIM* variables: values>`)
-        if key_context && (ch == '.' && chars.get(i + 1) == Some(&'.') || ch == '…' || ch == '<') && matches!(prev, ',' | '{' | '|') {
+        if level && !value && !in_parens && (ch == '.' && chars.get(i + 1) == Some(&'.') || ch == '…' || ch == '<') && matches!(prev, ',' | '{' | '|') {
             return None;
         }
-        if key_context && (ch.is_ascii_alphabetic() || ch == '_') {
-            let start = i;
-            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
-                i += 1;
-            }
-            let ident: String = chars[start..i].iter().collect();
-            let optional = chars.get(i) == Some(&'?');
-            let mut k = i + usize::from(optional);
-            while chars.get(k) == Some(&' ') {
-                k += 1;
-            }
-            // (`baseHandle+index`: two keys given together)
-            let at_key = matches!(prev, '{' | ',' | '|' | '+');
-            if optional || (at_key && chars.get(k).is_none_or(|c| matches!(c, ':' | ',' | '}' | '|' | '(' | '+'))) {
-                if !keys.contains(&ident) {
-                    keys.push(ident);
-                }
+        if level
+            && !value
+            && let Some((ident, e)) = ident_at(i)
+        {
+            let optional = chars.get(e) == Some(&'?');
+            let k = next_solid(e + usize::from(optional));
+            let at_key = if in_parens {
+                prev == '+'
+            } else if stack.is_empty() {
+                prev == ','
+            } else {
+                matches!(prev, '{' | ',' | '|' | '+' | '/')
+            };
+            let ends = chars.get(k).is_none_or(|c| matches!(c, ':' | ',' | '}' | '|' | '(' | '+' | '/' | ')'));
+            if at_key && (optional || ends) && !keys.contains(&ident) {
+                keys.push(ident);
             }
             prev = 'x';
-            i += usize::from(optional);
+            i = e + usize::from(optional);
             continue;
         }
         if !ch.is_whitespace() {
@@ -434,7 +486,7 @@ mod whiq_param_tests {
     fn a_params_doc_names_its_keys() {
         let keys = |d: &str| param_keys(d).map(|k| k.join(","));
         assert_eq!(keys("{p1, p2, at, rotation? (degrees; default: horizontal), text?} | {object: hex, at} (associative)").as_deref(), Some("p1,p2,at,rotation,text,object"));
-        assert_eq!(keys("{points?: [[x,y]] (internal points) and/or handles?: [hex] (closed objects), pattern?: \"ANSI31\" (built in)}").as_deref(), Some("points,handles,pattern"));
+        assert_eq!(keys("{points?: [[x,y]] (internal points), handles?: [hex] (closed objects; with points or alone), pattern?: \"ANSI31\" (built in)}").as_deref(), Some("points,handles,pattern"));
         assert_eq!(keys("{add?: [handles], remove?: [handles]} (or {handles, mode?: \"add\"|\"remove\"})").as_deref(), Some("add,remove,handles,mode"));
         assert_eq!(keys("{path | data: base64, name?: \"x.dwg\"} (DXF or DWG), at?: [x,y] (default 0,0), scale?: (default 1) → {imported}").as_deref(), Some("path,data,name,at,scale"));
         assert_eq!(keys("{vertices: [[x,y] | {p:[x,y], bulge}] | points: [[x,y]], closed?}").as_deref(), Some("vertices,points,closed"));
@@ -444,6 +496,15 @@ mod whiq_param_tests {
         assert_eq!(keys("{handles?, base | baseHandle+index, angle (degrees) | to, copy?}").as_deref(), Some("handles,base,baseHandle,index,angle,to,copy"));
         assert_eq!(keys("as PROPERTIES.SET, leaving out locked layers"), None);
         assert_eq!(keys(""), None);
+        // (review of item 64) every input form, the answer after each `→` left out; a value's alternatives name no key (they were read
+        // as keys and taken in silence), an alternative key does; `(+ base?)`; a `<layout>` value leaves the doc checked
+        assert_eq!(keys("{} → styles | {name, fill?: color|false, current? (default true)} | {delete: name} | {name, rename: newName}").as_deref(), Some("name,fill,current,delete,rename"));
+        assert_eq!(keys("{option: new|copy|delete|list, name?, viewport?: bool (new; default true)}").as_deref(), Some("option,name,viewport"));
+        assert_eq!(keys("{handle?, index, to} | {grips: [[handle, index], ...], delta | to (+ base?), copy?}").as_deref(), Some("handle,index,to,grips,delta,base,copy"));
+        assert_eq!(keys("{space?: current|model|<layout> (default current), nested?: bool} → per-block counts").as_deref(), Some("space,nested"));
+        assert_eq!(keys("{expr: \"(3+4)\", vars?: {x: 1}} → {value} or {point} | {convert: {from, to}} → {value} | {units: true} → unit lists").as_deref(), Some("expr,vars,convert,units"));
+        assert_eq!(keys("{file?: path | text?: its contents, set?: {alias: command}}").as_deref(), Some("file,text,set"));
+        assert_eq!(keys("{p1, p2 | dimensions: [l, w] (p2 picks the quadrant) | area + length|breadth, rotation?}").as_deref(), Some("p1,p2,dimensions,area,length,breadth,rotation"));
     }
 
     #[test]
@@ -453,6 +514,15 @@ mod whiq_param_tests {
         assert!(e.contains("`colour` is not a param of `circle`") && e.contains("radius"), "{e}");
         assert!(check_params("erase", &json!({"handle": "1A"})).is_ok(), "one handle for `handles`");
         assert!(check_params("u", &json!({"x": 1})).unwrap_err().contains("it takes none"));
+        // (review of item 64) a value is no key; a command with a `<layout>` value is checked; viewport.set takes `handles` as the
+        // selection helper reads it; laydel's `name` (another name for `names`) went; -vports names `layout`
+        assert!(check_params("layout", &json!({"option": "list", "delete": true})).unwrap_err().contains("`delete` is not a param"));
+        assert!(check_params("count", &json!({"space": "model", "colour": "red"})).is_err());
+        assert!(check_params("viewport.set", &json!({"handles": ["1A"], "scale": 2})).is_ok());
+        assert!(check_params("laydel", &json!({"name": "A"})).is_err());
+        assert!(check_params("-vports", &json!({"option": "2", "layout": "Layout1"})).is_ok());
+        assert!(check_params("mlstyle", &json!({"delete": "S"})).is_ok());
+        assert!(check_params("grip.stretch", &json!({"grips": [["1A", 0]], "to": [1, 1], "base": [0, 0]})).is_ok());
         // every command's doc reads: none names a key twice, and the hatch dialog's commands name theirs
         for c in command_specs() {
             if let Some(k) = param_keys(c.params) {
@@ -466,3 +536,4 @@ mod whiq_param_tests {
         }
     }
 }
+

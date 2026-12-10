@@ -14,7 +14,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Tools", "Inquiry", "Quick"])
             .alias(&["quickcalc", "qc"])
             .params(
-                "{expr: \"(3+4)*2^2\" | \"dist([0,0],[3,4])\", vars?: {x: 1, p: [x, y]}} → {value} | {point} | \
+                "{expr: \"(3+4)*2^2\" | \"dist([0,0],[3,4])\", vars?: {x: 1, p: [x, y]}} → {value} or {point} | \
                  {convert: {type?: length|area|volume|angle, from, to, value}} → {value} | {units: true} → unit lists | \
                  {pick: point|distance|angle|intersection, points}",
             )
@@ -23,7 +23,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .transparent()
             .interactive(|_| Ok(Box::new(CalM))),
         CommandSpec::new("quickcalc.pick", "QuickCalc Pick", run_quickcalc_pick)
-            .params("{mode: point|distance|angle|intersection, points: [[x,y],...]} → {value} | {point}")
+            .params("{mode: point|distance|angle|intersection, points: [[x,y],...]} → {value} or {point}")
             .noundo()
             .interactive(|_| Ok(Box::<PickM>::default())),
         CommandSpec::new("find", "Find...", run_find).menu(&["Edit", "Find..."]).params("{find, replace?, matchCase?: bool, wholeWord?: bool}"),
@@ -43,7 +43,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .interactive(|_| Ok(Box::<AngleM>::default())),
         CommandSpec::new("volume.measure", "Volume", super::inquiry::run_volume)
             .menu(&["Tools", "Inquiry", "Volume"])
-            .params("{points: [[x,y],...] (3 or more) | handle (a closed 2D object), height} → {volume, area, height}")
+            .params("{points?: [[x,y],...] (3 or more) | handle?: hex (a closed 2D object), height} → {volume, area, height}")
             .noundo()
             .interactive(|_| Ok(Box::new(super::inquiry::AreaM::volume()))),
     ]

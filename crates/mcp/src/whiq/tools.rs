@@ -111,7 +111,8 @@ pub fn definitions() -> Vec<Value> {
                 "blocks_as_boxes": boxes,
                 "format": {"type": "string", "enum": ["svg", "png"]}, "width": {"type": "integer", "minimum": 16, "maximum": 8192, "description": "Pixels (default 1600)"}, "height": {"type": "integer", "minimum": 16, "maximum": 8192},
                 "background": {"type": "string", "enum": ["light", "dark"]}, "lineweights": {"type": "boolean"},
-                "output": {"type": "string", "description": "Write the SVG/PNG file(s) here (tiles get -c<col>r<row>) instead of answering them"}}},
+                "output": {"type": "string", "description": "Write the SVG/PNG file(s) here (tiles get -c<col>r<row>) instead of answering them"},
+                "overwrite": {"type": "boolean", "description": "With output: replace an existing file (else it is kept, renamed OLD_)"}}},
             "annotations": ro, "_meta": {"whiq/files": {"read": ["path"], "opens": true}}}),
     ]
 }
