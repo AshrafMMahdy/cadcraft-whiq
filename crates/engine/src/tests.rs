@@ -653,6 +653,15 @@ fn setvar_rejects_out_of_range_units() {
     assert_ne!(s.doc().unwrap().header.i64("LUNITS", 2), 9);
 }
 
+/// WHIQ (item 64): setvar without a value names getvar, which reads one (AutoCAD's SETVAR shows the current value).
+#[test]
+fn setvar_without_a_value_names_getvar() {
+    let mut s = Session::new();
+    let e = s.execute("setvar", &json!({"name": "INSUNITS"})).unwrap_err().to_string();
+    assert!(e.contains("getvar {name}"), "{e}");
+    assert!(s.execute("getvar", &json!({"name": "INSUNITS"})).is_ok());
+}
+
 #[test]
 fn dynamic_input_pointer_settings() {
     let mut s = Session::new();

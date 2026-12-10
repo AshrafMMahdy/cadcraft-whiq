@@ -170,7 +170,9 @@ fn run_dsettings(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn run_setvar(s: &mut Session, p: &Value) -> Result<Value> {
     let name = str_param(p, "name").ok_or_else(|| bad("setvar", "`name` is required"))?;
-    let v = p.get("value").ok_or_else(|| bad("setvar", "`value` is required"))?;
+    // WHIQ (item 64, found by its before / after test): AutoCAD's SETVAR without a new value shows the current one; here reading
+    // is getvar's, so the refusal names it (an agent reading INSUNITS met "`value` is required" and nothing to read it with)
+    let v = p.get("value").ok_or_else(|| bad("setvar", "`value` is required: to read a variable's value, getvar {name}"))?;
     crate::sysvars::set(s, name, v)?;
     s.touch();
     Ok(json!({ "name": name.to_ascii_uppercase(), "value": crate::sysvars::get(s, name) }))

@@ -521,3 +521,6 @@ agent is given, 3 control) and `evict`, the platform's. No old name answers (own
 - Tests: `cmd::whiq_param_tests` (the doc reader, the refusal, every doc read without a key twice); `contract::tests::names_are_taken_exactly`,
   `arguments_are_taken_by_their_names_and_refused_in_type`; `mcp_contract` (a misspelt argument and an alias refused); the picture
   tests plot PNG with `device` (an `output` given to plot was replaced by the device's own without a word: refused now).
+- **Found by item 64's before / after test**: `setvar` without a value was refused with "`value` is required" and nothing more; an
+  agent reading INSUNITS had no way named. AutoCAD's SETVAR without a new value shows the current one; here reading is `getvar`'s,
+  and the refusal names it. Test: `setvar_without_a_value_names_getvar`.
