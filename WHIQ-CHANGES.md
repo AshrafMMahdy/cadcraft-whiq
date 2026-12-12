@@ -539,3 +539,9 @@ agent is given, 3 control) and `evict`, the platform's. No old name answers (own
 - **Item 64.3 (owner, 2026-12-10).** list_commands takes `query` (it was `filter`) and `offset` besides `limit` and `continue_from`,
   and answers {items, total, offset} (it was `commands`), as the five engines now do. Test:
   `list_commands_is_searched_and_paged_as_in_every_engine`; the CLI's headless test uses the tool `new` (new_drawing went in 29.9).
+
+## Item 68 (2026-12-12): only CadCraft's own recovered files are listed
+
+Another engine's recovered file in the same folder (the P6 clone's `.xer`, GridCraft's `.xlsx`) was listed as this server's unsaved
+work, "open one to continue it", though CadCraft cannot open it. Only its own `.dxf` are. A kept `OLD_` copy of a recovered file is not
+listed either (as the other engines skip it).

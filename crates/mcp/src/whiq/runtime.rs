@@ -98,7 +98,9 @@ pub fn all_definitions() -> Vec<Value> {
             props.entry("caller").or_insert(json!({"type": "string", "description": "Who is asking (stamped on saves)"}));
             props.entry("async").or_insert(json!({"type": "boolean", "description": "Run as a job at once (job_status for the result)"}));
             if reads {
-                props.entry("continue_from").or_insert(json!({"type": "integer", "minimum": 0, "description": "Resume a list here: the continue_from an answer gave"}));
+                props
+                    .entry("continue_from")
+                    .or_insert(json!({"type": "integer", "minimum": 0, "description": "Resume a list here: the continue_from an answer gave"}));
             }
         }
     }
@@ -326,7 +328,10 @@ impl Shared {
             sc.insert("recovered_files".into(), Value::Array(news.into_iter().take(super::answer_cap::LISTED).collect()));
             if total > super::answer_cap::LISTED {
                 sc.insert("recovered_files_total".into(), json!(total));
-                sc.insert("recovered_files_note".into(), json!(format!("the first {} of {total}; server_status lists every recovered file", super::answer_cap::LISTED)));
+                sc.insert(
+                    "recovered_files_note".into(),
+                    json!(format!("the first {} of {total}; server_status lists every recovered file", super::answer_cap::LISTED)),
+                );
             }
         }
         // (item 26 blind review: the answer with them is held to the rule again — 30 recovered files took a page to 136,661 characters)
@@ -549,29 +554,29 @@ impl Shared {
             if let Some(j) = lock(&self.jobs).1.get_mut(&b.job) {
                 j.handed_off = true;
             }
-            return tool_value(
-                Ok(Reply::json(json!({"cancelled": true, "status": "cancelling", "job_id": job_name(b.job), "tool": b.tool,
+            return tool_value(Ok(Reply::json(json!({"cancelled": true, "status": "cancelling", "job_id": job_name(b.job), "tool": b.tool,
                 // AGREED LIMIT (owner, 2026-11-28): 500 ms — the retry time a cancel answers — why: item 26 rule 5 — arbitrary by agreement.
                 "retry_after_ms": 500,
-                "next_step": format!("it stops at its next safe point and keeps nothing; job_status with job_id \"{}\" then says cancelled", job_name(b.job))}))),
-            );
+                "next_step": format!("it stops at its next safe point and keeps nothing; job_status with job_id \"{}\" then says cancelled", job_name(b.job))}))));
         }
         let jobs = lock(&self.jobs);
         match asked {
-            None => tool_value(
-                Ok(Reply::json(json!({"cancelled": false, "status": "not_running", "next_step": "no call is running: nothing to stop"}))),
-            ),
+            None => {
+                tool_value(Ok(Reply::json(json!({"cancelled": false, "status": "not_running", "next_step": "no call is running: nothing to stop"}))))
+            }
             Some(t) => match parse_job(&t).and_then(|n| jobs.1.get(&n).map(|j| (n, j))) {
-                Some((n, j)) => tool_value(
-                    Ok(Reply::json(
-                        json!({"cancelled": false, "status": state_name(&j.state), "job_id": job_name(n), "tool": j.tool, "next_step": format!("the job had ended; job_status with job_id \"{}\" has its result", job_name(n))}),
-                    )),
-                ),
+                Some((n, j)) => tool_value(Ok(Reply::json(
+                    json!({"cancelled": false, "status": state_name(&j.state), "job_id": job_name(n), "tool": j.tool, "next_step": format!("the job had ended; job_status with job_id \"{}\" has its result", job_name(n))}),
+                ))),
                 None => {
                     let ids: Vec<String> = jobs.1.keys().map(|n| job_name(*n)).collect();
                     failure(
-                        &ToolError::new(code::NOT_FOUND, format!("there is no job `{t}` (a finished job is forgotten once 200 newer ones have run)"), "use a job_id a call returned; job_status without job_id lists the jobs")
-                            .with("closest", json!(contract::closest(&t, ids.iter().map(String::as_str), 5))),
+                        &ToolError::new(
+                            code::NOT_FOUND,
+                            format!("there is no job `{t}` (a finished job is forgotten once 200 newer ones have run)"),
+                            "use a job_id a call returned; job_status without job_id lists the jobs",
+                        )
+                        .with("closest", json!(contract::closest(&t, ids.iter().map(String::as_str), 5))),
                     )
                 }
             },
@@ -595,8 +600,12 @@ impl Shared {
         let Some((n, j)) = parse_job(&text).and_then(|n| jobs.1.get(&n).map(|j| (n, j))) else {
             let ids: Vec<String> = jobs.1.keys().map(|n| job_name(*n)).collect();
             return failure(
-                &ToolError::new(code::NOT_FOUND, format!("there is no job `{text}` (a finished job is forgotten once 200 newer ones have run)"), "use a job_id a call returned; job_status without job_id lists the jobs")
-                    .with("closest", json!(contract::closest(&text, ids.iter().map(String::as_str), 5))),
+                &ToolError::new(
+                    code::NOT_FOUND,
+                    format!("there is no job `{text}` (a finished job is forgotten once 200 newer ones have run)"),
+                    "use a job_id a call returned; job_status without job_id lists the jobs",
+                )
+                .with("closest", json!(contract::closest(&text, ids.iter().map(String::as_str), 5))),
             );
         };
         let mut v = self.job_summary(n, j);
@@ -668,10 +677,11 @@ fn find_recovered(roots: &super::files::Roots) -> Vec<Value> {
             it.filter_map(Result::ok)
                 // WHIQ (item 68): only CadCraft's own (it writes a recovered drawing as .dxf; not an atomic write's .cctmp) —
                 // another engine's in the same folder (a schedule, a workbook) is not this server's unsaved work, and it cannot
-                // open them
+                // open them; nor a kept OLD_ copy of a recovered file a save replaced (as GridCraft, WordCraft and DeckCraft skip it)
                 .filter(|e| {
-                    let n = e.file_name().to_string_lossy().to_ascii_lowercase();
-                    n.contains(".recovered-") && n.ends_with(".dxf")
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    let n = name.to_ascii_lowercase();
+                    n.contains(".recovered-") && n.ends_with(".dxf") && !name.starts_with("OLD_") && e.path().is_file()
                 })
                 .map(|e| e.path())
                 .collect()
@@ -1173,9 +1183,7 @@ fn worker_loop(shared: &Shared, rx: mpsc::Receiver<Work>) {
                 let list = evict(shared, &mut engine, &reason);
                 *lock(&shared.busy) = None;
                 if let Some(d) = done {
-                    let _ = d.send(tool_value(
-                        Ok(Reply::json(json!({"evicted": list.iter().map(Evicted::to_value).collect::<Vec<_>>()}))),
-                    ));
+                    let _ = d.send(tool_value(Ok(Reply::json(json!({"evicted": list.iter().map(Evicted::to_value).collect::<Vec<_>>()})))));
                 }
             }
             Work::Call { tool, args, job, done } => {
@@ -1226,10 +1234,11 @@ fn worker_loop(shared: &Shared, rx: mpsc::Receiver<Work>) {
                 };
                 // (the marks hold the drawings as they were: let them go before anything else, a release for memory included)
                 // (WHIQ item 53, H3) named by the paths in this server's folders, as the rest of the answer
-                let docs_touched = super::docs::touched(&marks, &engine.marks(), active.as_deref(), engine.active_handle().as_deref()).map(|mut t| {
-                    shared.config.settings.roots.hide_value(&mut t);
-                    t
-                });
+                let docs_touched =
+                    super::docs::touched(&marks, &engine.marks(), active.as_deref(), engine.active_handle().as_deref()).map(|mut t| {
+                        shared.config.settings.roots.hide_value(&mut t);
+                        t
+                    });
                 drop(marks);
                 let r = match (r, docs_touched) {
                     (Ok(mut reply), Some(t)) => {
@@ -1307,7 +1316,13 @@ mod tests {
         // not this server's unsaved work
         let dir = std::env::temp_dir().join(format!("cadcraft-recover-scan-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for f in ["plan.recovered-20261212-101010.dxf", "zone2.recovered-20261212-101012.xer", "rates.recovered-20261212-101013.xlsx", "plan.recovered-20261212-101014.dxf.cctmp"] {
+        for f in [
+            "plan.recovered-20261212-101010.dxf",
+            "zone2.recovered-20261212-101012.xer",
+            "rates.recovered-20261212-101013.xlsx",
+            "plan.recovered-20261212-101014.dxf.cctmp",
+            "OLD_plan.recovered-20261212-101010.dxf",
+        ] {
             std::fs::write(dir.join(f), b"x").unwrap();
         }
         let roots = super::super::files::Roots { read: None, write: Some(dir.clone()), write_as: None };
