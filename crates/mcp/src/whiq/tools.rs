@@ -527,7 +527,7 @@ impl Engine {
                     json!(super::contract::closest(
                         other,
                         ["summary", "takeoff", "text", "dimensions", "title_block", "entities", "layers", "blocks", "layouts", "xrefs", "find"],
-                        3
+                        super::contract::CLOSEST
                     )),
                 ));
             }
@@ -579,9 +579,33 @@ impl Engine {
         let width = a.get("width").and_then(Value::as_u64).map_or(1600, |w| u32::try_from(w).unwrap_or(8192));
         let height = a.get("height").and_then(Value::as_u64).and_then(|h| u32::try_from(h).ok());
         let output = s(a, "output");
-        let budget = preview::answer_budget(a, ctx);
         let from = usize_arg(a, "continue_from", 0);
         let total = tiles.len();
+        let mut layers_state: Vec<Value> = prep.layer_states.iter().map(|(n, on)| json!({"name": n, "on": on})).collect();
+        layers_state.sort_by(|x, y| x["name"].as_str().cmp(&y["name"].as_str()));
+        let frame = |tiles: Vec<Value>, next: Option<usize>| {
+            let mut v = json!({
+                "document": doc.handle, "space": prep.target.name, "format": if png { "png" } else { "svg" },
+                "window": preview::win_value(&prep.window), "extents": if prep.extents.is_empty() { Value::Null } else { preview::win_value(&prep.extents) },
+                "total_tiles": total, "returned": tiles.len(), "offset": from, "tiles": tiles, "layers": layers_state,
+                "y_axis": "SVG y runs down: x_svg = x - window.x0, y_svg = window.y1 - y",
+            });
+            if !prep.unknown_layers.is_empty() {
+                v["warnings"] = json!([format!("no such layer: {}", prep.unknown_layers.join(", "))]);
+            }
+            if let Some(n) = next {
+                v["truncated"] = json!(true);
+                v["continue_from"] = json!(n);
+                v["next_step"] = json!(format!("call again with continue_from: {n} for the next tiles (or pass output to write them to files)"));
+            }
+            v
+        };
+        // The answer is held to the rule whole (WHIQ item 26, rule 2): the fields around the tiles are measured first (the layer list
+        // grows with the drawing; the paging fields at their longest), and each tile counts as it is sent, its whole entry with the
+        // SVG's quotes escaped as JSON carries them (item 76: the raw SVG bytes were counted against the rule less a fixed 4,096, so a
+        // page counted as fitting could pass the rule and have its SVGs cut).
+        let around = frame(Vec::new(), Some(total)).to_string().len();
+        let budget = super::answer_cap::MAX_ANSWER_CHARS.saturating_sub(around);
         ctx.stage("drawing tiles", u64::try_from(total).unwrap_or(0));
         let mut out = Vec::new();
         let mut extra = Vec::new();
@@ -611,8 +635,8 @@ impl Engine {
                     t["picture_made"] = json!(false);
                     t["refused"] = refused.to_value();
                     // Like any other entry it counts against the answer's size (when the tiles are
-                    // answered, not written to files).
-                    let size = t.to_string().len();
+                    // answered, not written to files), with the comma between entries.
+                    let size = t.to_string().len() + 1;
                     if output.is_none() {
                         if !out.is_empty() && used + size > budget {
                             next = Some(k);
@@ -656,9 +680,13 @@ impl Engine {
                     )?;
                     t["saved"] = saved_entry(ctx.roots(), &p, bytes.len(), ext, kept.as_ref());
                 } else {
-                    // Tiles go into the answer while they fit; the first always does (never cut inside one). A PNG counts as it is sent,
-                    // in base64 (item 26, C37: its raw bytes were counted, about 3/4 of what went).
-                    let sent = if png { bytes.len().div_ceil(3) * 4 } else { bytes.len() };
+                    // Tiles go into the answer while they fit; the first always does (never cut inside one). A tile counts as it is
+                    // sent: its entry as JSON (an SVG inside it, escaped) and a PNG in base64 beside it (item 26, C37: its raw bytes
+                    // were counted, about 3/4 of what went).
+                    if !png {
+                        t["svg"] = json!(String::from_utf8_lossy(&bytes));
+                    }
+                    let sent = t.to_string().len() + 1 + if png { bytes.len().div_ceil(3) * 4 } else { 0 };
                     if !out.is_empty() && used + sent > budget {
                         next = Some(k);
                         break;
@@ -666,8 +694,6 @@ impl Engine {
                     used += sent;
                     if png {
                         extra.push(json!({"type": "image", "mimeType": mime, "data": cadcraft_engine::cmd::file::base64_encode(&bytes)}));
-                    } else {
-                        t["svg"] = json!(String::from_utf8_lossy(&bytes));
                     }
                 }
                 out.push(t);
@@ -679,27 +705,13 @@ impl Engine {
             let written: Vec<Value> = out.iter().filter_map(|t| t.get("saved").cloned()).collect();
             return Err(with_written(e, &written));
         }
-        let mut layers_state: Vec<Value> = prep.layer_states.iter().map(|(n, on)| json!({"name": n, "on": on})).collect();
-        layers_state.sort_by(|x, y| x["name"].as_str().cmp(&y["name"].as_str()));
-        let mut v = json!({
-            "document": doc.handle, "space": prep.target.name, "format": if png { "png" } else { "svg" },
-            "window": preview::win_value(&prep.window), "extents": if prep.extents.is_empty() { Value::Null } else { preview::win_value(&prep.extents) },
-            "total_tiles": total, "returned": out.len(), "offset": from, "tiles": out, "layers": layers_state,
-            "y_axis": "SVG y runs down: x_svg = x - window.x0, y_svg = window.y1 - y",
-        });
-        if !prep.unknown_layers.is_empty() {
-            v["warnings"] = json!([format!("no such layer: {}", prep.unknown_layers.join(", "))]);
-        }
+        let mut v = frame(out, next);
         if output.is_none() && used > budget {
+            // (one tile is what was sent: the grid suggested is at least 2 × 2)
             let k = ((used as f64 / budget.max(1) as f64).sqrt().ceil() as u64).max(2);
             v["hint"] = json!(format!(
-                "a tile is {used} bytes, more than the {budget} the answer is meant to hold: tiles: {{cols: {k}, rows: {k}}} (or a window) gives smaller ones"
+                "a tile is {used} characters as sent, more than the {budget} the answer has room for: tiles: {{cols: {k}, rows: {k}}} (or a window) gives smaller ones"
             ));
-        }
-        if let Some(n) = next {
-            v["truncated"] = json!(true);
-            v["continue_from"] = json!(n);
-            v["next_step"] = json!(format!("call again with continue_from: {n} for the next tiles (or pass output to write them to files)"));
         }
         Ok(Reply { value: v, extra, text: None, trim: false, markdown: None })
     }
@@ -1624,7 +1636,7 @@ fn edit_ops(doc: &mut Doc, before: &Before, all: &[Value], atomic: bool, one: bo
                         format!("unknown command `{id}`"),
                         "list_commands names every command and its parameters",
                     )
-                    .with("closest", json!(super::contract::closest(id, ids, 5))));
+                    .with("closest", json!(super::contract::closest(id, ids, super::contract::CLOSEST))));
                 }
                 // (item 64.1: a param the command's doc does not name is refused; it was dropped without a word)
                 cadcraft_engine::cmd::check_params(id, &p)

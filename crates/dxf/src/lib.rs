@@ -16,7 +16,7 @@ pub use version::Version;
 pub enum DxfError {
     #[error("not a DXF file")]
     NotDxf,
-    #[error("line {line}: bad group code `{text}`")]
+    #[error("line {line}: bad group code {text}")]
     BadCode { line: usize, text: String },
     #[error("unexpected end of file")]
     Eof,
@@ -286,6 +286,13 @@ fn unescape_unicode(s: &str) -> String {
 
 /// The lines of an ASCII DXF text: LF, CRLF and a lone CR (old Mac files) all end a line, like
 /// [`str::lines`] otherwise (no empty line after a final terminator).
+// AGREED LIMIT (owner, 2026-11-28): 40 characters — a bad group code line quoted in the error; a longer one is quoted to 40 and its length
+// said — why: item 26 rule 3, a message's list (classified in item 76; it was cut with no mark) — arbitrary by agreement.
+fn quoted(line: &str) -> String {
+    let n = line.chars().count();
+    if n <= 40 { format!("`{line}`") } else { format!("`{}…` ({n} characters)", line.chars().take(40).collect::<String>()) }
+}
+
 fn ascii_lines(text: &str) -> impl Iterator<Item = &str> {
     let mut rest = text;
     std::iter::from_fn(move || {
@@ -314,7 +321,7 @@ fn parse_ascii_with_limit(text: &str, max_tags: usize) -> Result<Vec<Tag>> {
         if ct.is_empty() {
             continue;
         }
-        let code: i32 = ct.parse().map_err(|_| DxfError::BadCode { line: ln + 1, text: ct.chars().take(40).collect() })?;
+        let code: i32 = ct.parse().map_err(|_| DxfError::BadCode { line: ln + 1, text: quoted(ct) })?;
         let Some((_, val)) = lines.next() else { return Err(DxfError::Eof) };
         let v = typed(code, val);
         let v = match v {

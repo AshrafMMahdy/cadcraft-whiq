@@ -131,7 +131,7 @@ pub fn target(d: &Drawing, a: &Value) -> Result<Target, ToolError> {
             let names: Vec<&str> = std::iter::once("Model").chain(d.layouts.iter().map(|l| l.name.as_str())).collect();
             Err(ToolError::new(code::NOT_FOUND, format!("there is no layout `{asked}`"), "use \"model\" or a layout name from `layouts`")
                 .with("layouts", json!(names))
-                .with("closest", json!(super::contract::closest(&asked, names.iter().copied(), 3))))
+                .with("closest", json!(super::contract::closest(&asked, names.iter().copied(), super::contract::CLOSEST))))
         }
     }
 }
@@ -158,6 +158,9 @@ fn esc(s: &str) -> String {
 }
 
 /// Decimal places that keep about 1/20000 of the window's size.
+// AGREED LIMIT (owner, 2026-11-28): an SVG's coordinates keep 1/20,000 of the window (0 to 9 decimals) — finer than the widest picture
+// (8,192 px) can show — why: item 26 rule 6, "Necessary limits - agreed" (classified in item 76) — necessary because a coordinate is
+// written with some number of decimals, and these are finer than a pixel.
 fn decimals(size: f64) -> usize {
     if !(size.is_finite() && size > 0.0) {
         return 6;
@@ -1229,7 +1232,7 @@ pub fn boxed_blocks(d: &Drawing, a: &Value) -> Result<Vec<String>, ToolError> {
     if !unknown.is_empty() {
         let known: Vec<&str> = d.blocks.values().map(|b| b.name.as_str()).collect();
         let closest: serde_json::Map<String, Value> =
-            unknown.iter().map(|n| (n.clone(), json!(super::contract::closest(n, known.iter().copied(), 3)))).collect();
+            unknown.iter().map(|n| (n.clone(), json!(super::contract::closest(n, known.iter().copied(), super::contract::CLOSEST)))).collect();
         return Err(ToolError::new(
             code::NOT_FOUND,
             format!("{}; nothing was drawn and no file was written", cadcraft_engine::doc::unknown_blocks_message(d, &unknown)),
@@ -1242,8 +1245,11 @@ pub fn boxed_blocks(d: &Drawing, a: &Value) -> Result<Vec<String>, ToolError> {
         .map_err(|e| ToolError::new(code::NOT_FOUND, e, "call again with names from inspect section \"blocks\""))
 }
 
-/// The answer budget of a call: the answer rule's 131,072 characters less 4,096 for the fields around (WHIQ item 26, rule 2: there is
-/// no `max_bytes` / `--max-result-bytes` any more).
+/// The budget a picture refusal's lists are fitted to: the answer rule's 131,072 characters less room for the answer around the
+/// refusal (WHIQ item 26, rule 2: there is no `max_bytes` / `--max-result-bytes` any more; the tiles of `render` are measured whole).
+// AGREED LIMIT (owner, 2026-11-28): 4,096 characters — kept free around a picture refusal fitted to the answer rule (the error's code,
+// hint and the answer's own fields) — why: item 26 rule 6, "Necessary limits - agreed" (classified in item 76) — necessary because the
+// refusal is fitted by measuring it alone and the answer around it must still be within the rule.
 pub fn answer_budget(_a: &Value, _ctx: &Ctx) -> usize {
     super::answer_cap::MAX_ANSWER_CHARS - 4096
 }
@@ -1359,8 +1365,10 @@ pub fn tiles(window: &Bounds2, a: &Value) -> Result<Vec<([u32; 2], Bounds2)>, To
     Ok(out)
 }
 
+/// A window's corner, to the decimals of every answer ([`super::read::DECIMALS`]).
 fn r6(x: f64) -> f64 {
-    (x * 1e6).round() / 1e6
+    let m = 10f64.powi(super::read::DECIMALS);
+    (x * m).round() / m
 }
 
 pub fn win_value(w: &Bounds2) -> Value {

@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::contract::{self, ToolError, code};
+use super::contract::{self, CLOSEST, ToolError, code};
 use super::docs::{Ctx, Evicted, Progress, Settings, lock, rfc3339_now, stamp};
 use super::tools::{Engine, PICTURE_LIMIT, Reply, definitions};
 
@@ -198,6 +198,10 @@ struct Shared {
     started: Instant,
 }
 
+/// Why a job id may be unknown (the 200 kept are marked where they are dropped): item 76, the words said "once 200 newer ones have
+/// run", but a call answered within `--job-after-ms` is never kept, and the 200 counts only the jobs kept.
+const FORGOTTEN: &str = "a call answered directly is not kept as a job, and a finished job is forgotten once 200 newer jobs are kept";
+
 fn job_name(n: u64) -> String {
     format!("job-{n}")
 }
@@ -232,6 +236,9 @@ fn answer(r: Result<Reply, ToolError>, rule: Option<(&str, bool, usize, Option<&
         Ok(reply) => {
             let mut sc = reply.value;
             // (a page with its Markdown beside it is sized for both: the Markdown is written from the page kept)
+            // AGREED LIMIT (owner, 2026-11-28): half the answer rule (65,536 characters) — a reading page that carries its Markdown
+            // beside it; `continue_from` gives the next page — why: item 26 rule 6, "Necessary limits - agreed" (classified in item 76)
+            // — necessary because the page and the Markdown written from it ride in one answer held to the rule.
             let page = if reply.markdown.is_some() { max / 2 } else { max };
             if let Some((tool, reads, from, dir)) = rule.filter(|_| reply.trim) {
                 sc = if reads {
@@ -573,10 +580,10 @@ impl Shared {
                     failure(
                         &ToolError::new(
                             code::NOT_FOUND,
-                            format!("there is no job `{t}` (a finished job is forgotten once 200 newer ones have run)"),
+                            format!("there is no job `{t}` ({})", FORGOTTEN),
                             "use a job_id a call returned; job_status without job_id lists the jobs",
                         )
-                        .with("closest", json!(contract::closest(&t, ids.iter().map(String::as_str), 5))),
+                        .with("closest", json!(contract::closest(&t, ids.iter().map(String::as_str), CLOSEST))),
                     )
                 }
             },
@@ -602,10 +609,10 @@ impl Shared {
             return failure(
                 &ToolError::new(
                     code::NOT_FOUND,
-                    format!("there is no job `{text}` (a finished job is forgotten once 200 newer ones have run)"),
+                    format!("there is no job `{text}` ({})", FORGOTTEN),
                     "use a job_id a call returned; job_status without job_id lists the jobs",
                 )
-                .with("closest", json!(contract::closest(&text, ids.iter().map(String::as_str), 5))),
+                .with("closest", json!(contract::closest(&text, ids.iter().map(String::as_str), CLOSEST))),
             );
         };
         let mut v = self.job_summary(n, j);
@@ -652,7 +659,9 @@ impl Shared {
         }
         let now = Instant::now();
         let counted = p.total > 0 && (p.done as f64) > note.1;
-        let beat = note.2.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1));
+        // AGREED LIMIT (owner, 2026-11-28): 1 s — a progress notification beats at least this often while the count does not move — why:
+    // item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — arbitrary by agreement.
+    let beat = note.2.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1));
         if !counted && !beat {
             return None;
         }
@@ -744,8 +753,14 @@ pub fn serve(config: Config, input: impl BufRead + Send + 'static, output: impl 
 
     let (work_tx, work_rx) = mpsc::channel::<Work>();
     let ws = shared.clone();
+    // AGREED LIMIT (owner, 2026-11-28): 64 MiB — the drawing worker's stack (a thread's stack has a fixed size); the deep work it runs
+    // has its own depth bounds, said when hit (block nesting, AutoLISP, SVG groups, MTEXT and GD&T braces) — why: item 26 rule 5,
+    // "Timers, memory, and safety - agreed" (classified in item 76) — necessary because a thread is given its stack when it starts.
     let worker = std::thread::Builder::new().name("cadcraft-worker".into()).stack_size(64 << 20).spawn(move || worker_loop(&ws, work_rx))?;
 
+    // AGREED LIMIT (owner, 2026-11-28): the background polls — idle every 200 ms, checkpoint every 250 ms, progress every 100 ms; the
+    // hang-up wait 50 ms and a call's busy wait 5 ms — they only time the checks — why: item 26 rule 5, "Timers, memory, and safety -
+    // agreed" (classified in item 76) — arbitrary by agreement.
     if let Some(idle) = config.idle_evict {
         let s = shared.clone();
         let tx = work_tx.clone();
@@ -928,7 +943,7 @@ pub fn serve(config: Config, input: impl BufRead + Send + 'static, output: impl 
                         submit(&shared, &work_tx, id, &name, Value::Object(fitted), warnings, token);
                     }
                     None => {
-                        let near = contract::closest(&asked, names.iter().map(String::as_str), 3);
+                        let near = contract::closest(&asked, names.iter().map(String::as_str), CLOSEST);
                         let e =
                             ToolError::new(code::NOT_FOUND, format!("unknown tool `{asked}`"), "call tools/list; the closest tools are in `closest`")
                                 .with("closest", json!(near));

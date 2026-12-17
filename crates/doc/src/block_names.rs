@@ -48,7 +48,7 @@ pub fn unknown_blocks_message(d: &Drawing, unknown: &[String]) -> String {
     let parts: Vec<String> = list
         .iter()
         .map(|n| {
-            let near = nearest_blocks(d, n, 3);
+            let near = nearest_blocks(d, n, CLOSEST);
             if near.is_empty() { format!("`{n}`") } else { format!("`{n}` (nearest block names: {})", near.join(", ")) }
         })
         .collect();
@@ -68,8 +68,16 @@ fn nearest_blocks(d: &Drawing, wanted: &str, n: usize) -> Vec<String> {
     scored.into_iter().take(n).map(|(_, name)| name).collect()
 }
 
-/// Edit distance (insertions, deletions, substitutions) of two names, capped for long inputs: only the first
-/// 64 characters of each are compared (the one function the MCP's name matching uses too).
+// AGREED LIMIT (owner, 2026-12-15): 5 names — the closest to a name that is not known, ranked (the MCP's `closest`: a substring first,
+// then edit distance, within half the name's length plus 2 edits); the list of all is named beside it (tools/list, list_commands, the
+// tool's arguments, the open documents, job_status, inspect's sections, the drawing's blocks) — why: item 84 F2, "a ranked suggestion
+// keeps its default and says the rest" (classified in item 76; it was 2 for arguments, 3 or 5 elsewhere) — arbitrary by agreement.
+pub const CLOSEST: usize = 5;
+
+/// Edit distance (insertions, deletions, substitutions) of two names (the one function the MCP's name matching uses too).
+// AGREED LIMIT (owner, 2026-11-28): the first 64 characters of each name are compared — for the `closest` suggestions only (two names
+// alike in their first 64 characters rank the same) — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item
+// 76) — arbitrary by agreement (the work of comparing a name with every name of a drawing).
 pub fn edit_distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().take(64).collect();
     let b: Vec<char> = b.chars().take(64).collect();

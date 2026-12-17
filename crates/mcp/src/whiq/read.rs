@@ -115,7 +115,7 @@ pub fn spaces_named(d: &Drawing, arg: Option<&Value>) -> Result<Vec<(String, Spa
                 format!("there is no space or layout `{n}`"),
                 "use \"model\", \"paper\", \"all\" or one of the layouts in `closest`",
             )
-            .with("closest", json!(super::contract::closest(&n, names.iter().copied(), 5)))
+            .with("closest", json!(super::contract::closest(&n, names.iter().copied(), super::contract::CLOSEST)))
             .with("layouts", json!(names)));
         }
         for p in pick {
@@ -190,10 +190,14 @@ fn walk_in<'a>(
     Ok(true)
 }
 
+// AGREED LIMIT (owner, 2026-11-28): 8 decimals — points, heights, sizes, scales and angles in an answer (a viewport's scale ratio 9,
+// paper sizes 3: a thousandth of a millimetre) — why: AutoCAD's own most, LUPREC and AUPREC 0 to 8 (item 76: it was 6, and 4 for
+// rotations) — the app's own figure; past it is the arithmetic's noise.
+pub const DECIMALS: i32 = 8;
+
 // (item 26, C14: a coordinate or size that is not a number in a damaged file is answered as null, never as 0)
 fn pt(p: Vec2) -> Value {
-    let r = |x: f64| if x.is_finite() { (x * 1e6).round() / 1e6 } else { f64::NAN };
-    json!([r(p.x), r(p.y)])
+    json!([round(p.x, DECIMALS), round(p.y, DECIMALS)])
 }
 
 fn round(x: f64, digits: i32) -> f64 {
@@ -296,7 +300,7 @@ pub fn texts(d: &Drawing, sp: &[(String, Space)], flt: &Filter, ctx: &Ctx) -> Re
     each_text(d, sp, flt, ctx, &mut |v, ty, text, at, h, rot, style, tag| {
         let mut o = json!({
             "handle": v.e.handle.hex(), "type": ty, "text": text, "layer": v.layer, "space": v.space,
-            "at": pt(at), "height": round(h * v.xf.scale, 6), "rotation": round((rot + v.xf.rot).to_degrees(), 4), "style": style,
+            "at": pt(at), "height": round(h * v.xf.scale, DECIMALS), "rotation": round((rot + v.xf.rot).to_degrees(), DECIMALS), "style": style,
         });
         if let Some(t) = tag {
             o["tag"] = json!(t);
@@ -492,7 +496,7 @@ pub fn dimensions(d: &Drawing, sp: &[(String, Space)], flt: &Filter, ctx: &Ctx) 
             let measured = if angular { g.measurement.to_degrees() } else { g.measurement * v.xf.scale };
             let mut o = json!({
                 "handle": v.e.handle.hex(), "kind": dim_kind(&dm.kind), "text": shown,
-                "measurement": round(measured, 8), "unit": if angular { "degrees" } else { "drawing units" },
+                "measurement": round(measured, DECIMALS), "unit": if angular { "degrees" } else { "drawing units" },
                 "overridden": !dm.text.is_empty() && !dm.text.contains("<>"),
                 "layer": v.layer, "space": v.space, "at": pt(at), "style": dm.style,
                 "points": {"defpt": pt(v.xf.apply(dm.defpt.xy())), "p13": pt(v.xf.apply(dm.p13.xy())), "p14": pt(v.xf.apply(dm.p14.xy()))},
@@ -560,14 +564,14 @@ pub fn title_blocks(d: &Drawing, sp: &[(String, Space)], ctx: &Ctx) -> Result<Va
                         for x in b.entities.iter() {
                             for (ty, text, at, h, _, _, _) in text_items(x) {
                                 if ty != "AttDef" && !text.trim().is_empty() {
-                                    fixed.push(json!({"text": text.trim(), "at": pt(xf.apply(at)), "height": round(h * xf.scale, 6)}));
+                                    fixed.push(json!({"text": text.trim(), "at": pt(xf.apply(at)), "height": round(h * xf.scale, DECIMALS)}));
                                 }
                             }
                         }
                     }
                     cands.push(json!({
                         "handle": e.handle.hex(), "block": i.block, "space": name, "layer": e.common.layer, "at": pt(i.insert.xy()),
-                        "scale": [round(i.scale.x, 6), round(i.scale.y, 6)], "rotation": round(i.rotation.to_degrees(), 4),
+                        "scale": [round(i.scale.x, DECIMALS), round(i.scale.y, DECIMALS)], "rotation": round(i.rotation.to_degrees(), DECIMALS),
                         // AGREED LIMIT (owner, 2026-11-28): a title block is "likely" at a score of 4 or more, the score and its rule in the
                         // answer — why: item 26 rule 7, "agreed as long as it is visible" — arbitrary by agreement.
                         "score": score, "likely": score >= 4, "likely_when": LIKELY_WHEN, "attributes": attrs, "block_texts": fixed,
@@ -576,7 +580,7 @@ pub fn title_blocks(d: &Drawing, sp: &[(String, Space)], ctx: &Ctx) -> Result<Va
                 _ if space.is_paper() => {
                     for (ty, text, at, h, _, _, _) in text_items(e) {
                         if !text.trim().is_empty() {
-                            sheet_texts.push(json!({"handle": e.handle.hex(), "type": ty, "text": text.trim(), "space": name, "layer": e.common.layer, "at": pt(at), "height": round(h, 6)}));
+                            sheet_texts.push(json!({"handle": e.handle.hex(), "type": ty, "text": text.trim(), "space": name, "layer": e.common.layer, "at": pt(at), "height": round(h, DECIMALS)}));
                         }
                     }
                 }
@@ -807,8 +811,8 @@ pub fn summary(doc: &Doc, ctx: &Ctx) -> Result<Value, ToolError> {
         "dimensions": dims_n,
         "layouts": layouts,
         // AGREED LIMIT (owner, 2026-11-28): the summary names the layers up to 100, and says where the rest are — why: item 26 rule 7 — a
-        // summary by design, arbitrary by agreement.
-        "layers": {"count": d.layers.len(), "off": d.layers.iter().filter(|l| !l.on).count(), "frozen": d.layers.iter().filter(|l| l.frozen).count(), "names": if d.layers.len() <= 100 { json!(d.layers.iter().map(|l| l.name.clone()).collect::<Vec<_>>()) } else { json!("more than 100: read_drawing section \"layers\" lists them") }},
+        // summary by design, arbitrary by agreement. (item 76: over 100 it named none and sent the reader to a tool that is gone.)
+        "layers": {"count": d.layers.len(), "off": d.layers.iter().filter(|l| !l.on).count(), "frozen": d.layers.iter().filter(|l| l.frozen).count(), "names": d.layers.iter().take(100).map(|l| l.name.clone()).collect::<Vec<_>>(), "names_note": (d.layers.len() > 100).then(|| format!("the first 100 of {} layers: inspect section \"layers\" lists every one", d.layers.len()))},
         "blocks": {"count": user_blocks.len(), "anonymous": d.blocks.len() - user_blocks.len()},
         "xrefs": xrefs,
         "title_blocks": likely,
@@ -871,10 +875,10 @@ pub fn layouts(d: &Drawing) -> Vec<Value> {
                     .iter()
                     .filter_map(|e| match &e.kind {
                         EntityKind::Viewport(vp) => Some(json!({
-                            "handle": e.handle.hex(), "id": vp.id, "center": pt(vp.center.xy()), "width": round(vp.width, 6), "height": round(vp.height, 6),
-                            "view_center": pt(vp.view_center), "view_height": round(vp.view_height, 6),
+                            "handle": e.handle.hex(), "id": vp.id, "center": pt(vp.center.xy()), "width": round(vp.width, DECIMALS), "height": round(vp.height, DECIMALS),
+                            "view_center": pt(vp.view_center), "view_height": round(vp.view_height, DECIMALS),
                             // (item 30) the view's twist, degrees: the model is turned by it on the sheet
-                            "twist": round(vp.view_twist().to_degrees(), 6),
+                            "twist": round(vp.view_twist().to_degrees(), DECIMALS),
                             "scale": if vp.view_height.abs() > 1e-12 { round(vp.height / vp.view_height, 9) } else { 0.0 },
                             "on": vp.on, "locked": vp.locked, "frozen_layers": vp.frozen_layers, "layer": e.common.layer,
                         })),

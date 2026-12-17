@@ -121,11 +121,19 @@ mod native {
         let mut doc = outcome.document;
         let (orphans, unmerged) =
             guarded(AssertUnwindSafe(|| post_process(&mut doc))).map_err(|_| "the DWG post-processing failed on this file".to_string())?;
-        // (item 26 rule 5: the merge bound is said when it is hit)
-        if unmerged > 0 {
+        // (item 26 rule 5: the merge bounds are said when they are hit, each with its own cause — item 76: one note gave the cells' cause
+        // for both)
+        let (over_cells, over_ranges) = unmerged;
+        if over_ranges > 0 {
             notes.push(format!(
-                "DWG: {unmerged} merged-cell range{} of the drawing's tables left unmerged: the tables' merges cover more than {} cells, the most this reader visits (a bound against damaged files)",
-                if unmerged == 1 { "" } else { "s" },
+                "DWG: {over_ranges} merged-cell range{} of the drawing's tables left unmerged: a table had more ranges than cells or than 65,536, the most this reader takes from one table (a bound against damaged files)",
+                if over_ranges == 1 { "" } else { "s" },
+            ));
+        }
+        if over_cells > 0 {
+            notes.push(format!(
+                "DWG: {over_cells} merged-cell range{} of the drawing's tables left unmerged: the tables' merges cover more than {} cells, the most this reader visits (a bound against damaged files)",
+                if over_cells == 1 { "" } else { "s" },
                 MAX_MERGE_CELLS
             ));
         }
@@ -164,9 +172,6 @@ mod native {
             .collect()
     }
 
-    /// Most record types named in the skipped-records note.
-    const NOTE_TYPES: usize = 6;
-
     /// The note on object records a failsafe read skipped: how many, and how many of each type
     /// (most first), or nothing when the read was complete.
     pub(crate) fn read_notes(stats: &acadrust::ReadStats) -> Vec<String> {
@@ -185,10 +190,8 @@ mod native {
         }
         let mut types: Vec<(String, usize)> = by_type.into_iter().collect();
         types.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        let mut list: Vec<String> = types.iter().take(NOTE_TYPES).map(|(t, n)| format!("{t} × {n}")).collect();
-        if types.len() > NOTE_TYPES {
-            list.push(format!("{} more types", types.len() - NOTE_TYPES));
-        }
+        // (item 76: every type is named; the note named 6 and counted the rest)
+        let list: Vec<String> = types.iter().map(|(t, n)| format!("{t} × {n}")).collect();
         let of = if stats.source_records > 0 { format!(" of {}", stats.source_records) } else { String::new() };
         let records = if skipped == 1 && of.is_empty() { "object record" } else { "object records" };
         let (were, them) = if skipped == 1 { ("was", "it") } else { ("were", "them") };
@@ -273,9 +276,10 @@ mod native {
     /// own merge groups (173, 175, 176), so without this the merges would be lost. Tables whose
     /// cells already carry merges are left alone. Each range's first cell gets the span; the
     /// cells it covers are marked merged with no span of their own, as CADCraft's DXF writer does.
-    fn table_merges(doc: &mut acadrust::CadDocument) -> usize {
+    fn table_merges(doc: &mut acadrust::CadDocument) -> (usize, usize) {
         // AGREED LIMIT (owner, 2026-11-28): MAX_MERGE_CELLS: usize = 1 << 24 — table merges past 16.7 M cells visited are left unmerged; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D16]
-        table_merges_counted(doc, MAX_MERGE_CELLS).1
+        let (_, over_cells, over_ranges) = table_merges_counted(doc, MAX_MERGE_CELLS);
+        (over_cells, over_ranges)
     }
 
     /// The most table cells [`table_merges`] visits in one document: each range is capped, but
@@ -284,7 +288,7 @@ mod native {
 
     /// The fix-ups made to a document after the DWG read, returning how many orphaned DGN
     /// components were dropped. The document comes from a third-party reader and is hostile.
-    fn post_process(doc: &mut acadrust::CadDocument) -> (usize, usize) {
+    fn post_process(doc: &mut acadrust::CadDocument) -> (usize, (usize, usize)) {
         super::fail_in_test("post_process");
         current_style_names(doc);
         let unmerged = table_merges(doc);
@@ -305,10 +309,11 @@ mod native {
         table_merges_counted(doc, budget).0
     }
 
-    /// [`table_merges_within`]'s cells used, and the ranges skipped because the budget ran out.
-    fn table_merges_counted(doc: &mut acadrust::CadDocument, budget: usize) -> (usize, usize) {
+    /// [`table_merges_within`]'s cells used, the ranges skipped because the budget ran out, and the ranges past a table's own bound.
+    fn table_merges_counted(doc: &mut acadrust::CadDocument, budget: usize) -> (usize, usize, usize) {
         let mut left = budget;
         let mut skipped = 0;
+        let mut over_ranges = 0;
         for e in doc.entities_mut() {
             let acadrust::entities::EntityType::Table(t) = e else { continue };
             if t.merged_ranges.is_empty() || t.rows.iter().flat_map(|r| &r.cells).any(|c| c.merge_width > 1 || c.merge_height > 1) {
@@ -319,7 +324,7 @@ mod native {
             // damaged file and would only make this rows × cols × ranges.
             // AGREED LIMIT (owner, 2026-11-28): 65,536 merged ranges a table (and no more than its cells) — ranges past it are left unmerged, and said — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged file's ranges would make this rows × cols × ranges.
             let max_ranges = rows.saturating_mul(cols).min(1 << 16);
-            skipped += t.merged_ranges.len().saturating_sub(max_ranges);
+            over_ranges += t.merged_ranges.len().saturating_sub(max_ranges);
             for r in t.merged_ranges.iter().take(max_ranges).cloned().collect::<Vec<_>>() {
                 // Clamp to the table: the ranges come from the file.
                 let (bottom, right) = (r.bottom_row.min(rows.saturating_sub(1)), r.right_col.min(cols.saturating_sub(1)));
@@ -343,7 +348,7 @@ mod native {
                 }
             }
         }
-        (budget - left, skipped)
+        (budget - left, skipped, over_ranges)
     }
 
     /// Draw-order tables (SORTENTSTABLE) keep the sort handles the file gave them. acadrust's DXF

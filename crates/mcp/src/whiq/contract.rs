@@ -111,11 +111,14 @@ pub fn squash(s: &str) -> String {
     s.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect()
 }
 
-/// Edit distance (insertions, deletions, substitutions), capped for long inputs (the engine's own, shared
-/// with the block-name matching).
+/// Edit distance (insertions, deletions, substitutions): the engine's own, shared with the block-name matching (its 64-character
+/// comparison is marked there).
 pub fn distance(a: &str, b: &str) -> usize {
     cadcraft_engine::doc::edit_distance(a, b)
 }
+
+/// The names a `closest` list offers (the agreed number is marked where it lives, with the block-name matching).
+pub use cadcraft_engine::doc::CLOSEST;
 
 /// Up to `n` of `candidates` closest to `wanted` (substring matches first, then edit distance).
 pub fn closest<'a>(wanted: &str, candidates: impl IntoIterator<Item = &'a str>, n: usize) -> Vec<String> {
@@ -297,7 +300,7 @@ pub fn normalize_args(schema: &Value, args: &Map<String, Value>) -> Result<(Map<
         let mut names: Vec<&str> = props.keys().map(String::as_str).chain(GLOBAL_ARGS.iter().copied()).collect();
         names.sort_unstable();
         names.dedup();
-        let near = closest(k, props.keys().map(String::as_str), 2);
+        let near = closest(k, props.keys().map(String::as_str), CLOSEST);
         let next = if k == "overwrite" {
             "leave it out: this tool writes no file (save and render write one)".to_string()
         } else if near.is_empty() {

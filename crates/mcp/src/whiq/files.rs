@@ -350,6 +350,9 @@ fn write_file_renaming<T>(
     std::fs::create_dir_all(&dir).map_err(|e| io_error(&dir, &e))?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
     let mut tmp = None;
+    // AGREED LIMIT (owner, 2026-11-28): 1,000 temporary names tried before a write (`.<name>.<process>-<n>.cctmp`; each taken one is
+    // left by an earlier run of this same process number), then the write is refused naming the number — why: item 26 rule 5, "Timers,
+    // memory, and safety - agreed" (classified in item 76) — arbitrary by agreement (a folder that refuses new files ends the loop).
     for n in 0..1000u32 {
         let t = dir.join(format!(".{name}.{}-{n}.cctmp", std::process::id()));
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&t) {
@@ -362,7 +365,11 @@ fn write_file_renaming<T>(
         }
     }
     let Some((tmp_path, f)) = tmp else {
-        return Err(ToolError::new(code::FAILED, format!("no temporary file could be made in {}", dir.display()), "free the folder and retry"));
+        return Err(ToolError::new(
+            code::FAILED,
+            format!("no temporary file could be made in {}: the 1,000 names tried (.{name}.{}-0.cctmp to -999) are all taken; nothing was written", dir.display(), std::process::id()),
+            "delete the .cctmp files left in that folder, then retry",
+        ));
     };
     let mut guard = TmpFile(Some(tmp_path.clone()));
     let mut w = std::io::BufWriter::new(f);

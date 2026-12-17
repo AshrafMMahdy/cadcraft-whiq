@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use cadcraft_engine::Session;
 use serde_json::{Value, json};
 
-use super::contract::{ToolError, closest, code};
+use super::contract::{CLOSEST, ToolError, closest, code};
 use super::files::{Access, Roots};
 
 /// What every tool reads from the server's flags.
@@ -215,7 +215,7 @@ impl Docs {
                     "use a `document` handle from open / new (server_status lists them)",
                 )
                 .with("open_documents", json!(open))
-                .with("closest", json!(closest(&a, open.iter().map(String::as_str), 3))))
+                .with("closest", json!(closest(&a, open.iter().map(String::as_str), CLOSEST))))
             }
             None => {
                 let i = self.active.as_ref().and_then(|h| self.list.iter().position(|d| &d.handle == h)).or(if self.list.is_empty() {
