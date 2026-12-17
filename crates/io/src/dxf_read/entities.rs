@@ -275,7 +275,14 @@ pub(super) fn entity_with_table_budget(kind: &str, tags: &[Tag], table_cells_lef
                 insert: t.p(10),
                 dir,
                 style: t.s(3).unwrap_or_else(|| "Standard".into()),
-                text: t.s(1).unwrap_or_default().chars().take(MAX_FRAME_CHARS).collect(),
+                text: {
+                    let raw = t.s(1).unwrap_or_default();
+                    if raw.chars().count() > MAX_FRAME_CHARS {
+                        // (item 76: said — a frame's text past the agreed bound (D68) was cut without a word)
+                        cadcraft_geom::limits::hit("io.tolerance-text", || format!("a feature control frame's text past {MAX_FRAME_CHARS} characters was cut to them (a bound against damaged files)"));
+                    }
+                    raw.chars().take(MAX_FRAME_CHARS).collect()
+                },
             })
         }
         other => EntityKind::Unknown(Unknown {
@@ -415,6 +422,10 @@ pub(super) fn plot_style_names(secs: &[cadcraft_dxf::SectionRef<'_>]) -> HashMap
     };
     for (n, h) in entries(tags).into_iter().take(crate::dxf_ext::MAX_PLOT_STYLE_NAMES) {
         if !n.trim().is_empty() {
+            if n.chars().count() > 255 {
+                // (item 76: said, as the D10 mark says)
+                cadcraft_geom::limits::hit("io.plot-style-name", || "a plot style name longer than 255 characters (AutoCAD's most) was cut to 255".to_string());
+            }
             out.insert(h, n.chars().take(255).collect());
         }
     }

@@ -22,6 +22,10 @@ pub fn triangulate_evenodd(loops: &[Vec<Vec2>]) -> Vec<Vec2> {
             }
         }
     }
+// AGREED LIMIT (owner, 2026-11-28): 200,000 edges of one filled region and 6,000,000 points of its fill — past them the region is not filled, or the rest is not drawn, said — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — necessary against a damaged file and runaway work.
+    if edges.len() > 200_000 {
+        cadcraft_geom::limits::hit("render.fill-edges", || "a filled region of more than 200,000 edges was not filled (a bound against runaway work)".to_string());
+    }
     if edges.is_empty() || edges.len() > 200_000 {
         return Vec::new();
     }
@@ -89,6 +93,7 @@ pub fn triangulate_evenodd(loops: &[Vec<Vec2>]) -> Vec<Vec2> {
                 }
             }
             if out.len() > 6_000_000 {
+                cadcraft_geom::limits::hit("render.fill-points", || "a filled region past 6,000,000 points was drawn in part (a bound against runaway work)".to_string());
                 return out;
             }
         }

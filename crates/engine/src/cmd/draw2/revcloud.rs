@@ -265,6 +265,9 @@ impl Interactive for RevcloudM {
         }
         let b = self.boundary(Some(c));
         match cloud_vertices(&b, self.arc_len, self.kind != CloudKind::Free, false) {
+            // AGREED LIMIT (owner, 2026-11-28): a revision-cloud preview of under 2,000 vertices — past it the outline is previewed
+            // instead; the cloud made has every arc — why: item 26 rule 8 (the desktop app) (classified in item 76) — arbitrary by
+            // agreement (redrawn at every pointer move).
             Some(vs) if vs.len() < 2000 => vec![lwpoly(vs, true)],
             _ => {
                 let mut pts = self.pts.clone();

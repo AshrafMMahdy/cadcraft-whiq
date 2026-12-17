@@ -344,7 +344,7 @@ impl Interactive for LayerRemove {
             }
             (Stage::SourceName, Input::Text(t) | Input::Keyword(t)) => {
                 // Layer names never contain commas: a list adds each one.
-                for n in t.split(',').map(str::trim).filter(|n| !n.is_empty()).take(1000) {
+                for n in t.split(',').map(str::trim).filter(|n| !n.is_empty()) {
                     self.add_source(s, n);
                 }
                 self.stage = Stage::Source;

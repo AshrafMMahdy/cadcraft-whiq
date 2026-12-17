@@ -213,7 +213,18 @@ pub(crate) fn table_xdata(t: &Table) -> Vec<String> {
 pub(crate) fn read_table_xdata(tags: &[Tag], t: &mut Table) {
     let Some(x) = payload(tags, TABLEX).and_then(|j| serde_json::from_str::<TableExtra>(&j).ok()).filter(|x| x.v == 1) else { return };
     let rows = t.cells.len();
-    t.row_styles = x.rows.into_iter().take(rows).map(|s| s.chars().take(255).collect()).collect();
+    // (item 76 review: a row style name past 255 characters, AutoCAD's most, is cut and said, as the D10 mark says)
+    t.row_styles = x
+        .rows
+        .into_iter()
+        .take(rows)
+        .map(|s| {
+            if s.chars().count() > 255 {
+                cadcraft_geom::limits::hit("io.row-style-name", || "a table row style name longer than 255 characters (AutoCAD's most) was cut to 255".to_string());
+            }
+            s.chars().take(255).collect()
+        })
+        .collect();
     for (r, c, style, formula) in x.cells {
         if let Some(cell) = t.cells.get_mut(r).and_then(|row| row.get_mut(c)) {
             // (item 26 rule 5: a cell-style name is cut at 255 characters, the DXF name limit; a formula of over 1,024 characters,
@@ -235,7 +246,7 @@ pub(crate) fn read_table_xdata(tags: &[Tag], t: &mut Table) {
         b.offsets.truncate(MAX_TABLE_PARTS);
         b
     });
-    t.data_link = x.link.filter(|l| !l.path.trim().is_empty() && l.path.len() <= 4096);
+    t.data_link = x.link.filter(|l| !l.path.trim().is_empty()); // (item 76: a path of any length — one past 4,096 bytes was dropped)
 }
 
 #[cfg(test)]

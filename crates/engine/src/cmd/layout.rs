@@ -78,17 +78,17 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("pagesetup", "Page Setup Manager...", run_pagesetup)
             .menu(&["File", "Page Setup Manager..."])
             .params(
-                "{layout?: current, device?: plotter name (PLOTTERMANAGER) | \"None\", paper?: the device's paper | \"A4\"|\"A3\"|\"Letter\"|\"ANSI B\"|…, width?, height? (mm), landscape?, margins?: [l,b,r,t] mm, lineweights?, plotArea?, scale?, scaleToFit?, center?, plotStyleTable?: \"monochrome.ctb\"|\"grayscale.ctb\"|\"default.ctb\"|\"None\"|…, displayPlotStyles?: bool, plotTransparency?: bool}",
+                "{layout?: current, device?: plotter name (PLOTTERMANAGER) | \"None\", paper?: the device's paper | \"A4\"|\"A3\"|\"Letter\"|\"ANSI B\"|…, width?, height? (mm), landscape?, margins?: [l,b,r,t] mm (each 0 to 5080; leaving a printable area), lineweights?, plotArea?, scale?, scaleToFit?, center?, plotStyleTable?: \"monochrome.ctb\"|\"grayscale.ctb\"|\"default.ctb\"|\"None\"|… (a file name of at most 260 characters), displayPlotStyles?: bool, plotTransparency?: bool}",
             ),
         CommandSpec::new("plot", "Print...", |s, p| run_plot(s, &super::plotters::plot_options(s, p, "plot")?, "plot"))
             .menu(&["File", "Print..."])
             .key("Cmd+P")
             .alias(&["print"])
-            .params("{path? (else returns base64 `data`), layout?: current|\"Model\", paper?, landscape?, fit?: bool, scale?: number | \"1:50\", center?: bool (Model, default true), offset?: [x,y] mm (Model, when center is false; each within ±100000), lineweights?: bool, plotTransparency?: bool (default: the page setup's; PLOTTRANSPARENCYOVERRIDE 0/2 overrides it), plotArea?: extents|display|limits|window (Model) | layout, window?: [[x1,y1],[x2,y2]], device?: plotter configuration (PLOTTERMANAGER; default the page setup's), width?, height?: mm (a paper size of its own), margins?: mm, layouts?: [name | \"Model\"] | \"all\" (several sheets in one PDF, a page each), pages?: [{window, paper?, landscape?, scale?}] (model space once per window, a page each), layers?: bool (PDF layers, default true), offLayers?: bool (layers that are off, on hidden PDF layers), links?: [{handle, url}], hyperlinks?: bool (default true), title?, text?: text|geometry, plotStyleTable?, compress?: bool (default true), blocks_as_boxes?: [block names] (PDF: drawn as boxes)} (typed or from the menu: the Plot dialog)")
+            .params("{path? (else returns base64 `data`), layout?: current|\"Model\", paper?, landscape?, fit?: bool, scale?: number | \"1:50\", center?: bool (Model, default true), offset?: [x,y] mm (Model, when center is false), lineweights?: bool, plotTransparency?: bool (default: the page setup's; PLOTTRANSPARENCYOVERRIDE 0/2 overrides it), plotArea?: extents|display|limits|window (Model) | layout, window?: [[x1,y1],[x2,y2]], device?: plotter configuration (PLOTTERMANAGER; default the page setup's), width?, height?: mm (a paper size of its own), margins?: mm, layouts?: [name | \"Model\"] | \"all\" (several sheets in one PDF, a page each), pages?: [{window, paper?, landscape?, scale?}] (model space once per window, a page each), layers?: bool (PDF layers, default true), offLayers?: bool (layers that are off, on hidden PDF layers), links?: [{handle, url}], hyperlinks?: bool (default true), title?, text?: text|geometry, plotStyleTable?, compress?: bool (default true), blocks_as_boxes?: [block names] (PDF: drawn as boxes)} (typed or from the menu: the Plot dialog)")
             .noundo(),
         CommandSpec::new("exportpdf", "Export to PDF...", |s, p| run_plot(s, &super::plotters::plot_options(s, p, "exportpdf")?, "exportpdf"))
             .menu(&["File", "Export to PDF..."])
-            .params("{path? (else returns base64 `data`), layout?, paper?, landscape?, fit?, scale?, center?: bool (Model, default true), offset?: [x,y] mm (Model, when center is false; each within ±100000), lineweights?, plotTransparency?, plotArea?, window?, device?, width?, height?, margins?, layouts?, pages?, layers?, offLayers?, links?, hyperlinks?, title?, text?, plotStyleTable?, compress?, blocks_as_boxes?} (as PLOT)")
+            .params("{path? (else returns base64 `data`), layout?, paper?, landscape?, fit?, scale?, center?: bool (Model, default true), offset?: [x,y] mm (Model, when center is false), lineweights?, plotTransparency?, plotArea?, window?, device?, width?, height?, margins?, layouts?, pages?, layers?, offLayers?, links?, hyperlinks?, title?, text?, plotStyleTable?, compress?, blocks_as_boxes?} (as PLOT)")
             .noundo(),
         CommandSpec::new("mspace", "Model Space (in viewport)", run_mspace)
             .alias(&["ms"])
@@ -725,8 +725,11 @@ fn run_pagesetup(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(m) = p.get("margins") {
         let a: Vec<f64> = m.as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
         match a[..] {
-            [l, b, r, t] if a.iter().all(|v| v.is_finite() && (0.0..=1000.0).contains(v)) => page.margins_mm = [l, b, r, t],
-            _ => return Err(bad(cmd, "`margins` must be [left, bottom, right, top] in mm")),
+            // (item 76: each margin is up to the largest sheet, 5,080 mm (D48); it was an unmarked 1,000 mm, refused without the number)
+            [l, b, r, t] if a.iter().all(|v| v.is_finite() && (0.0..=cadcraft_doc::MAX_PAPER_MM).contains(v)) => page.margins_mm = [l, b, r, t],
+            _ => {
+                return Err(bad(cmd, format!("`margins` must be [left, bottom, right, top] in mm, each from 0 to {} (the largest sheet)", cadcraft_doc::MAX_PAPER_MM)));
+            }
         }
     }
     if let Some(v) = p.get("lineweights").and_then(Value::as_bool) {
@@ -753,13 +756,26 @@ fn run_pagesetup(s: &mut Session, p: &Value) -> Result<Value> {
         page.plot_area = v;
     }
     if let Some(v) = str_param(p, "plotStyleTable") {
-        page.plot_style_table = v.chars().take(260).collect();
+        // (item 76: refused as the PDF option refuses it — it was cut to 260 without a word)
+        if v.chars().count() > cadcraft_doc::MAX_STYLE_TABLE_NAME {
+            return Err(bad(cmd, format!("`plotStyleTable` is a file name of at most {} characters", cadcraft_doc::MAX_STYLE_TABLE_NAME)));
+        }
+        page.plot_style_table = v.to_string();
     }
     if let Some(v) = p.get("displayPlotStyles").and_then(Value::as_bool) {
         page.show_plot_styles = v;
     }
     if let Some(v) = p.get("plotTransparency").and_then(Value::as_bool) {
         page.plot_transparency = v;
+    }
+    // (item 76 review: margins that leave no printable area on the paper are refused — they were kept and then dropped at the plot)
+    if p.get("margins").is_some() || p.get("paper").is_some() || p.get("width").is_some() || p.get("height").is_some() || p.get("landscape").is_some() {
+        let [l, b, r, t] = page.margins_mm;
+        let (lo, hi) = (page.width_mm.min(page.height_mm), page.width_mm.max(page.height_mm));
+        let (w, h) = if page.landscape { (hi, lo) } else { (lo, hi) };
+        if w > 0.0 && h > 0.0 && (l + r >= w || b + t >= h) {
+            return Err(bad(cmd, format!("the margins [{l}, {b}, {r}, {t}] mm leave no printable area on the {w} × {h} mm paper; nothing was changed")));
+        }
     }
     if changes {
         if let Some(l) = s.doc_mut()?.layouts.iter_mut().find(|l| l.name == name) {
@@ -827,16 +843,12 @@ fn run_plot(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
         let values = raw
             .as_array()
             .filter(|values| values.len() == 2)
-            .ok_or_else(|| bad(cmd, "`offset` must contain exactly two finite millimetre values within ±100000"))?;
+            .ok_or_else(|| bad(cmd, "`offset` must contain exactly two numbers of millimetres"))?;
         let x = values.first().and_then(Value::as_f64);
         let y = values.get(1).and_then(Value::as_f64);
-        if !x.zip(y).is_some_and(|(x, y)| {
-            x.is_finite()
-                && y.is_finite()
-                && x.abs() <= cadcraft_render::paper::MAX_PLOT_OFFSET_MM
-                && y.abs() <= cadcraft_render::paper::MAX_PLOT_OFFSET_MM
-        }) {
-            return Err(bad(cmd, "`offset` must contain exactly two finite millimetre values within ±100000"));
+        // (item 76: any finite offset — it was held to an unmarked ±100,000 mm)
+        if !x.zip(y).is_some_and(|(x, y)| x.is_finite() && y.is_finite()) {
+            return Err(bad(cmd, "`offset` must contain exactly two numbers of millimetres"));
         }
     }
     if matches!(space, Space::Model)

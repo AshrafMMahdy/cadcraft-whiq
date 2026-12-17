@@ -46,6 +46,7 @@ impl Default for Limits {
             // Room for one maximal request plus smaller ones, not `max_clients` maximal ones.
             total_bytes: 512 * 1024 * 1024,
             queue: 64,
+            // AGREED LIMIT (owner, 2026-11-28): the control channel (--connect) closes a connection idle 600 s, a write after 30 s, a reply after 60 s, and retries a failed accept after 100 ms — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — arbitrary by agreement (timing only).
             idle_timeout: Duration::from_secs(600),
             write_timeout: Duration::from_secs(30),
             reply_timeout: Duration::from_secs(60),

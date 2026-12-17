@@ -2,20 +2,79 @@
 //!
 //! The code that stops at a bound records it here; the server takes the records after each call and puts them in that call's
 //! answer (`warnings`), so the agent knows what the answer leaves out and why. One record per bound (a second hit of the same
-//! bound counts), so what is kept is as long as the list of bounds, never more, whether anyone takes it or not (the desktop
-//! app does not).
+//! bound counts), so what is kept is as long as the list of bounds, never more, whether anyone takes it or not. The desktop app
+//! takes them too and says them on the command line and in the status bar (item 76).
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-static HIT: Mutex<BTreeMap<&'static str, (String, u64)>> = Mutex::new(BTreeMap::new());
+/// The bounds hit, one record each: the words and how many times.
+pub type Records = BTreeMap<&'static str, (String, u64)>;
+
+static HIT: Mutex<Records> = Mutex::new(BTreeMap::new());
+
+thread_local! {
+    /// The records of work in hand on this thread ([`scoped`]), innermost last.
+    static SCOPES: RefCell<Vec<Records>> = const { RefCell::new(Vec::new()) };
+}
+
+fn record(m: &mut Records, key: &'static str, said: impl FnOnce() -> String, times: u64) {
+    match m.get_mut(key) {
+        Some((_, n)) => *n += times,
+        None => {
+            m.insert(key, (said(), times));
+        }
+    }
+}
 
 /// Record that the bound `key` was hit; `said` words it (what was left out, the number, why the bound is there).
 pub fn hit(key: &'static str, said: impl FnOnce() -> String) {
-    let mut m = HIT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    match m.get_mut(key) {
-        Some((_, n)) => *n += 1,
-        None => {
-            m.insert(key, (said(), 1));
+    let mut said = Some(said);
+    let scoped = SCOPES.with(|s| match s.borrow_mut().last_mut() {
+        Some(m) => {
+            record(m, key, || said.take().map(|f| f()).unwrap_or_default(), 1);
+            true
+        }
+        None => false,
+    });
+    if let (false, Some(said)) = (scoped, said) {
+        record(&mut HIT.lock().unwrap_or_else(std::sync::PoisonError::into_inner), key, said, 1);
+    }
+}
+
+/// Run `f` and keep the bounds it hits on this thread apart, to be said with [`replay`] or dropped — for work tried more than once
+/// where only the attempt kept is the caller's (item 76 review: a HATCH by point that found its boundary in a larger window still said
+/// the smaller window's "no loop").
+pub fn scoped<R>(f: impl FnOnce() -> R) -> (R, Records) {
+    struct Pop(bool);
+    impl Drop for Pop {
+        fn drop(&mut self) {
+            if self.0 {
+                SCOPES.with(|s| s.borrow_mut().pop());
+            }
+        }
+    }
+    SCOPES.with(|s| s.borrow_mut().push(BTreeMap::new()));
+    let mut pop = Pop(true);
+    let r = f();
+    let m = SCOPES.with(|s| s.borrow_mut().pop()).unwrap_or_default();
+    pop.0 = false;
+    (r, m)
+}
+
+/// Say the bounds an attempt kept apart by [`scoped`] hit, as if hit here.
+pub fn replay(records: Records) {
+    for (key, (said, n)) in records {
+        let mut said = Some(said);
+        let scoped = SCOPES.with(|s| match s.borrow_mut().last_mut() {
+            Some(m) => {
+                record(m, key, || said.take().unwrap_or_default(), n);
+                true
+            }
+            None => false,
+        });
+        if let (false, Some(said)) = (scoped, said) {
+            record(&mut HIT.lock().unwrap_or_else(std::sync::PoisonError::into_inner), key, || said, n);
         }
     }
 }

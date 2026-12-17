@@ -216,9 +216,7 @@ pub fn parse_frame(text: &str) -> Vec<Vec<Compartment>> {
         }
         match c {
             '{' => {
-                if stack.len() < 64 {
-                    stack.push(gdt);
-                }
+                stack.push(gdt); // (item 76: every level — a list, not a recursion; it stopped at 64)
                 i += 1;
             }
             '}' => {
@@ -320,7 +318,7 @@ pub struct GdtFrame {
 /// Escape free text for a frame string (no line or compartment breaks, no formatting codes).
 fn escape(s: &str) -> String {
     let mut out = String::new();
-    for c in s.chars().take(256) {
+    for c in s.chars() { // (item 76: the whole text — it was cut to 256 characters)
         match c {
             '\\' => out.push_str("\\\\"),
             '{' => out.push_str("\\{"),

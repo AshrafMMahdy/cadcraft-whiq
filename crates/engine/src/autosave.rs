@@ -67,6 +67,8 @@ pub fn file_name(title: &str, instance: &str, uid: u64) -> String {
     let stem: String = title
         .chars()
         .map(|c| if c.is_alphanumeric() || " .-_()".contains(c) { c } else { '-' })
+        // AGREED LIMIT (owner, 2026-11-28): 80 characters of the drawing's title in an autosave file's name — the name stays within the
+        // folder's own name length — why: item 26 rule 8 (the desktop app) (classified in item 76) — arbitrary by agreement (a name).
         .take(80)
         .take_while(|c| {
             used += c.len_utf8();
@@ -304,7 +306,7 @@ mod native {
         let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
         let mut alive: HashMap<String, bool> = HashMap::new();
         let mut out = Vec::new();
-        for e in entries.flatten().take(10_000) {
+        for e in entries.flatten() { // (item 76: every entry of the folder — past 10,000 an autosave was not offered)
             let name = e.file_name().to_string_lossy().to_string();
             let Some((title, instance, _)) = parse_file_name(&name) else { continue };
             if instance == own || *alive.entry(instance.to_string()).or_insert_with(|| instance_alive(lock_age(dir, instance))) {
@@ -352,10 +354,12 @@ mod native {
     /// point at a folder shared with other programs, whose `Cargo.lock` or `foo.lock` stay.
     pub fn prune_locks(dir: &Path) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
-        let names: Vec<String> = entries.flatten().take(10_000).map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        // (item 76: every entry — past 10,000 a lock was not looked at; the instances with files are a set, so it is not a square)
+        let names: Vec<String> = entries.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        let with_files: std::collections::HashSet<String> = names.iter().filter_map(|f| parse_file_name(f).map(|(_, i, _)| i.to_string())).collect();
         for n in &names {
             let Some(instance) = parse_lock_name(n) else { continue };
-            let has_files = names.iter().any(|f| parse_file_name(f).is_some_and(|(_, i, _)| i == instance));
+            let has_files = with_files.contains(instance);
             if !has_files && !instance_alive(lock_age(dir, instance)) {
                 let _ = std::fs::remove_file(dir.join(n));
             }

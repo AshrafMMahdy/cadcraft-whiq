@@ -284,8 +284,6 @@ fn unescape_unicode(s: &str) -> String {
     out
 }
 
-/// The lines of an ASCII DXF text: LF, CRLF and a lone CR (old Mac files) all end a line, like
-/// [`str::lines`] otherwise (no empty line after a final terminator).
 // AGREED LIMIT (owner, 2026-11-28): 40 characters — a bad group code line quoted in the error; a longer one is quoted to 40 and its length
 // said — why: item 26 rule 3, a message's list (classified in item 76; it was cut with no mark) — arbitrary by agreement.
 fn quoted(line: &str) -> String {
@@ -293,6 +291,8 @@ fn quoted(line: &str) -> String {
     if n <= 40 { format!("`{line}`") } else { format!("`{}…` ({n} characters)", line.chars().take(40).collect::<String>()) }
 }
 
+/// The lines of an ASCII DXF text: LF, CRLF and a lone CR (old Mac files) all end a line, like
+/// [`str::lines`] otherwise (no empty line after a final terminator).
 fn ascii_lines(text: &str) -> impl Iterator<Item = &str> {
     let mut rest = text;
     std::iter::from_fn(move || {

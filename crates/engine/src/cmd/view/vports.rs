@@ -246,7 +246,7 @@ fn names(p: &Value) -> Vec<String> {
         Some(Value::String(t)) => t.split(',').map(str::to_string).collect(),
         _ => Vec::new(),
     };
-    raw.into_iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).take(1000).collect()
+    raw.into_iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()
 }
 
 fn run_vports(s: &mut Session, p: &Value) -> Result<Value> {
@@ -416,7 +416,7 @@ fn run_named(s: &mut Session, p: &Value) -> Result<Value> {
         .iter()
         .find(|c| !c.is_active() && c.name.eq_ignore_ascii_case(name))
         .map(|c| c.name.clone())
-        .ok_or_else(|| EngineError::Other(format!("Could not find viewport configuration \"{}\".", name.chars().take(64).collect::<String>())))?;
+        .ok_or_else(|| EngineError::Other(format!("Could not find viewport configuration \"{}\".", name)))?;
     if delete {
         s.doc_mut()?.vports.retain(|c| c.is_active() || c.name != saved);
         return Ok(json!({ "deleted": saved, "message": format!("Viewport configuration \"{saved}\" deleted.") }));

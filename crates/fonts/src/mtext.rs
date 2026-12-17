@@ -262,9 +262,14 @@ fn parse(contents: &str, base: Fmt) -> (Vec<Atom>, Vec<Fmt>) {
             valign: 1,
         });
         f(&mut n);
+        // AGREED LIMIT (owner, 2026-11-28): 100,000 format runs and 256 nested braces in one MTEXT — past them the text keeps the last
+        // run's format, said — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76 review) — necessary
+        // because each format code makes a run of about 56 bytes: 20 MB of `\L\l` took 648 MB.
         if fmts.len() < 100_000 {
             fmts.push(n);
             *cur = fmts.len() - 1;
+        } else {
+            cadcraft_geom::limits::hit("mtext.runs", || "an MTEXT's format codes past 100,000 runs (or braces past 256 levels) were not applied: the rest keeps the last format".to_string());
         }
     };
     let mut i = 0;
@@ -379,6 +384,8 @@ fn parse(contents: &str, base: Fmt) -> (Vec<Atom>, Vec<Fmt>) {
             '{' => {
                 if stack.len() < 256 {
                     stack.push(cur);
+                } else {
+                    cadcraft_geom::limits::hit("mtext.runs", || "an MTEXT's format codes past 100,000 runs (or braces past 256 levels) were not applied: the rest keeps the last format".to_string());
                 }
                 i += 1;
             }

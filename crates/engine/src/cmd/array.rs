@@ -333,7 +333,7 @@ fn run_array(s: &mut Session, p: &Value) -> Result<Value> {
 fn count_or(cmd: &str, p: &Value, key: &str, default: u64) -> Result<u64> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(default),
-        Some(v) => v.as_u64().filter(|n| *n >= 1).ok_or_else(|| bad(cmd, format!("`{key}` must be a whole number of at least 1"))),
+        Some(v) => super::whole_number(v).filter(|n| *n >= 1).ok_or_else(|| bad(cmd, format!("`{key}` must be a whole number of at least 1"))),
     }
 }
 

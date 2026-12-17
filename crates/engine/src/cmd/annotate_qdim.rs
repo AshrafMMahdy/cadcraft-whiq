@@ -347,6 +347,9 @@ impl Interactive for QDimM {
         Ok(Step::Continue)
     }
     fn preview(&self, s: &Session, c: Vec2) -> Vec<EntityKind> {
+        // AGREED LIMIT (owner, 2026-11-28): QDIM previews 1,000 objects and 2,000 points — past them no preview is drawn; the command
+        // itself dimensions them all — why: item 26 rule 8 (the desktop app) (classified in item 76) — arbitrary by agreement (redrawn at
+        // every pointer move).
         if !self.sel.done || self.ask != Ask::Position || self.objs.len() > 1000 {
             return Vec::new();
         }

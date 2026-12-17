@@ -222,7 +222,7 @@ impl SelectThen {
                 let mut out: Vec<EntityKind> = self
                     .objs
                     .iter()
-                    .take(500)
+                    .take(crate::DRAG_PREVIEW)
                     .filter_map(|h| d.entity(*h))
                     .map(|e| {
                         let mut k = e.kind.clone();
@@ -480,7 +480,7 @@ impl Interactive for SelectThen {
         let mut out: Vec<EntityKind> = self
             .objs
             .iter()
-            .take(500)
+            .take(crate::DRAG_PREVIEW)
             .filter_map(|h| d.entity(*h))
             .map(|e| {
                 let mut k = e.kind.clone();

@@ -29,8 +29,9 @@ fn snapshot(ui: &UiState) -> Result<Value, String> {
     if !matches!(ui.toolset_tab.as_str(), "Drafting" | "Modeling") {
         return Err("toolsetTab must be Drafting or Modeling".into());
     }
+    // AGREED LIMIT (owner, 2026-11-28): a workspace file keeps 64 collapsed panel groups of 256 bytes each — a larger one is refused naming them — why: item 26 rule 8 (the desktop app) (classified in item 76) — arbitrary by agreement.
     if ui.collapsed_groups.len() > 64 || ui.collapsed_groups.iter().any(|name| name.len() > 256) {
-        return Err("collapsedGroups exceeds the workspace size limit".into());
+        return Err("collapsedGroups holds more than 64 groups, or a name longer than 256 bytes".into());
     }
     if ui.history_lines > 12 {
         return Err("historyLines must be between 0 and 12".into());

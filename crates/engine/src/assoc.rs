@@ -82,7 +82,7 @@ fn candidates(kind: &EntityKind) -> Vec<(AssocSnap, Vec2)> {
             ]
         }
         EntityKind::Circle(c) => vec![(AssocSnap::Center, c.center.xy())],
-        EntityKind::LwPolyline(p) => p.vertices.iter().take(10_000).enumerate().map(|(i, v)| (AssocSnap::Vertex { index: i }, v.p)).collect(),
+        EntityKind::LwPolyline(p) => p.vertices.iter().enumerate().map(|(i, v)| (AssocSnap::Vertex { index: i }, v.p)).collect(), // (item 76: every vertex — past 10,000 a dimension could not associate)
         EntityKind::Point(p) => vec![(AssocSnap::Start, p.p.xy())],
         _ => Vec::new(),
     }

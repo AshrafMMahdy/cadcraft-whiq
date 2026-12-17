@@ -77,7 +77,15 @@ pub(crate) fn spline_vertices(vs: &[PolyVertex], closed: bool, segs: usize) -> V
     if n < 3 {
         return vs.to_vec();
     }
-    let segs = segs.clamp(1, 64).min((MAX_GEN / n).max(1));
+    // (item 76: SPLINESEGS as AutoCAD takes it, up to 32,767 — it was held to 64 without a word; the agreed MAX_GEN bounds the vertices
+    // made, said)
+    let most = (MAX_GEN / n).max(1);
+    if segs > most {
+        cadcraft_geom::limits::hit("pedit.splinesegs", || {
+            format!("PEDIT Spline made {most} segments a span, not SPLINESEGS {segs}: the polyline would pass the most vertices a curve is made of")
+        });
+    }
+    let segs = segs.clamp(1, most);
     let mut out: Vec<Vec2> = Vec::new();
     if closed {
         // Uniform periodic cubic B-spline.
@@ -190,7 +198,8 @@ pub(super) fn pedit_apply(s: &mut Session, h: Handle, opt: &str, p: &Value) -> R
         }
         "fit" | "f" => pl.vertices = fit_vertices(&pl.vertices, pl.closed, &pedit_vertex::tangent_param(p, pl.vertices.len())?),
         "spline" | "s" => {
-            let segs = s.doc()?.header.i64("SPLINESEGS", 8).clamp(1, 64) as usize;
+            // (a negative SPLINESEGS asks AutoCAD for arcs; spans of straight segments are made, as many as its size)
+            let segs = usize::try_from(s.doc()?.header.i64("SPLINESEGS", 8).unsigned_abs()).unwrap_or(1).max(1);
             pl.vertices = spline_vertices(&pl.vertices, pl.closed, segs);
         }
         "decurve" | "d" => pl.vertices.iter_mut().for_each(|v| v.bulge = 0.0),

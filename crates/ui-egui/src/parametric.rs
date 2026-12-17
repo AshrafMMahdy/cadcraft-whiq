@@ -277,6 +277,7 @@ fn draw_dimensional_constraints(frame: DimensionalContext<'_>) -> Option<Act> {
     let dim_c = Color32::from_rgb(0x9f, 0xb6, 0xd6);
     let off_px: f32 = 26.0;
     let off = f64::from(off_px) / xf.scale.max(1e-300);
+    // AGREED LIMIT (owner, 2026-11-28): the canvas draws 2,000 dimensional constraints, 5,000 constraint glyphs and 16 kinds a constraint bar (the Parameters Manager lists them all) — why: item 26 rule 8 (the desktop app) (classified in item 76) — arbitrary by agreement.
     for c in d.constraints.iter().filter(|c| c.kind.is_dimensional()).take(2000) {
         let shown = set.dims_visible != c.refs.iter().any(|r| set.dim_exceptions.contains(&r.handle));
         if !shown {

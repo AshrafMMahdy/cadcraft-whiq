@@ -102,7 +102,7 @@ fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
 pub fn used_layers(d: &cadcraft_doc::Drawing) -> std::collections::HashSet<String> {
     let mut set = std::collections::HashSet::new();
     let ents = d.model.iter().chain(d.layouts.iter().flat_map(|l| l.entities.iter())).chain(d.blocks.values().flat_map(|b| b.entities.iter()));
-    for e in ents.take(5_000_000) {
+    for e in ents { // (item 76 fault: every object — past 5,000,000 a layer used only later counted as unused and was purged)
         if !set.contains(&e.common.layer.to_ascii_lowercase()) {
             set.insert(e.common.layer.to_ascii_lowercase());
         }

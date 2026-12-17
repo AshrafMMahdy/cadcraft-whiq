@@ -143,7 +143,7 @@ impl Interactive for NcopyM {
         let m = Mat3::translate(c - b);
         self.items
             .iter()
-            .take(500)
+            .take(crate::DRAG_PREVIEW)
             .map(|(_, k)| {
                 let mut k = k.clone();
                 k.transform(&m);

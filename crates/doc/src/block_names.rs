@@ -69,7 +69,8 @@ fn nearest_blocks(d: &Drawing, wanted: &str, n: usize) -> Vec<String> {
 }
 
 // AGREED LIMIT (owner, 2026-12-15): 5 names — the closest to a name that is not known, ranked (the MCP's `closest`: a substring first,
-// then edit distance, within half the name's length plus 2 edits); the list of all is named beside it (tools/list, list_commands, the
+// then edit distance, within half the name's length (at least 3) plus 2 edits; the drawing's block names here by edit distance alone);
+// the list of all is named beside it (tools/list, list_commands, the
 // tool's arguments, the open documents, job_status, inspect's sections, the drawing's blocks) — why: item 84 F2, "a ranked suggestion
 // keeps its default and says the rest" (classified in item 76; it was 2 for arguments, 3 or 5 elsewhere) — arbitrary by agreement.
 pub const CLOSEST: usize = 5;

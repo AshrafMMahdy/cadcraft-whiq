@@ -445,13 +445,13 @@ impl Interactive for GripEdit {
         };
         let Ok(d) = s.doc() else { return Vec::new() };
         let mut out: Vec<EntityKind> = if self.mode == GripMode::Stretch {
-            super::gripcmds::stretched(s, &self.hot, &self.targets, c - base).into_iter().take(500).map(|(_, k)| k).collect()
+            super::gripcmds::stretched(s, &self.hot, &self.targets, c - base).into_iter().take(crate::DRAG_PREVIEW).map(|(_, k)| k).collect()
         } else {
             match self.matrix(c) {
                 Some(m) => self
                     .targets
                     .iter()
-                    .take(500)
+                    .take(crate::DRAG_PREVIEW)
                     .filter_map(|h| d.entity(*h))
                     .map(|e| {
                         let mut k = e.kind.clone();

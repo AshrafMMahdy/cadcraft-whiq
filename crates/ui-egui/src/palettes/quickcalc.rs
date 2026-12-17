@@ -36,7 +36,7 @@ struct State {
     conv_value: String,
     conv_result: String,
     /// The command history length when a pick started; the pick's value follows it.
-    pending: Option<usize>,
+    pending: Option<u64>,
 }
 
 fn id() -> egui::Id {
@@ -158,7 +158,7 @@ impl State {
     }
     /// Start reading a value from the drawing; the points are asked for on the command line.
     fn pick(&mut self, app: &mut CadApp, mode: &str) {
-        self.pending = Some(app.session.log.len());
+        self.pending = Some(app.session.log_mark());
         app.start("quickcalc.pick");
         app.cmdline(mode);
     }
@@ -169,10 +169,8 @@ impl State {
             return;
         }
         self.pending = None;
-        let log = &app.session.log;
-        // The history is trimmed from the front when it grows long: then look at its end only.
-        let from = if from <= log.len() { from } else { log.len().saturating_sub(20) };
-        let Some(v) = log.get(from..).unwrap_or_default().iter().rev().find_map(|l| l.strip_prefix(PICKED)) else { return };
+        // (item 76: by a mark the history's trimming does not move — the index read the wrong lines after a trim)
+        let Some(v) = app.session.log_since(from).iter().rev().find_map(|l| l.strip_prefix(PICKED)) else { return };
         let v = v.trim();
         let text = if v.contains(',') { format!("[{v}]") } else { v.to_string() };
         if !self.input.is_empty() && !self.input.ends_with([' ', '(', ',', '+', '-', '*', '/', '^', '[']) {

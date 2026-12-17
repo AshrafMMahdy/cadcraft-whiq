@@ -47,7 +47,9 @@ pub fn apply(pts: &[Vec2], lt: &Linetype, scale: f64, min_pattern: f64) -> Vec<V
         let mut pos = 0.0;
         while seg - pos > remaining {
             guard += 1;
+            // AGREED LIMIT (owner, 2026-11-28): 2,000,000 dash steps along one polyline (past it the line is drawn solid), 2,000,000 dashes and 4,000,000 pattern steps along one curve (past them the rest is not drawn) — said — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — necessary against a damaged file and runaway work.
             if guard > 2_000_000 {
+                cadcraft_geom::limits::hit("render.dashes", || "a linetype past 2,000,000 dashes on one line was drawn solid or in part (a bound against runaway work)".to_string());
                 return vec![pts.to_vec()];
             }
             pos += remaining;
@@ -103,6 +105,9 @@ pub fn ranges(len: f64, lt: &Linetype, scale: f64, min_pattern: f64) -> Option<V
     let mut visits: u64 = 0;
     for d in lt.pattern.iter().map(|d| d.length * scale).cycle() {
         visits += 1;
+        if pos < len && (out.len() > 2_000_000 || visits > 4_000_000) {
+            cadcraft_geom::limits::hit("render.dashes", || "a linetype past 2,000,000 dashes on one line was drawn solid or in part (a bound against runaway work)".to_string());
+        }
         if pos >= len || out.len() > 2_000_000 || visits > 4_000_000 {
             break;
         }

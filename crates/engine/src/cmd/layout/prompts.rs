@@ -87,7 +87,7 @@ impl LayoutM {
         let d = s.doc()?;
         let mut ls: Vec<_> = d.layouts.iter().collect();
         ls.sort_by_key(|l| l.tab_order);
-        let pats: Vec<&str> = pat.split(',').map(str::trim).filter(|p| !p.is_empty()).take(1000).collect();
+        let pats: Vec<&str> = pat.split(',').map(str::trim).filter(|p| !p.is_empty()).collect();
         let pats = if pats.is_empty() { vec!["*"] } else { pats };
         let names: Vec<String> = ls.iter().filter(|l| pats.iter().any(|p| wildcard(p, &l.name))).map(|l| l.name.clone()).collect();
         let current = s.layout_space().tab_name().to_string();

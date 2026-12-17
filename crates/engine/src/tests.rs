@@ -74,6 +74,14 @@ fn programmatic_undo_during_a_command_ends_it_first() {
     s.execute("redo", &json!({})).unwrap();
     assert!(s.running.is_none());
     assert_eq!(kinds(&s), vec!["Line", "Text"]);
+    // A count sent as 2.0 is a whole number; 0 is refused in words naming the command that was called.
+    let r = s.execute("undo", &json!({"count": 2.0})).unwrap();
+    assert_eq!(r["undone"].as_array().map(Vec::len), Some(2), "{r}");
+    assert_eq!(kinds(&s), vec!["Line"]);
+    let e = s.execute("mredo", &json!({"count": 0})).unwrap_err().to_string();
+    assert!(e.contains("mredo") && e.contains("1 or more"), "{e}");
+    s.execute("mredo", &json!({"count": 2.0})).unwrap();
+    assert_eq!(kinds(&s), vec!["Line", "Text"]);
 }
 
 #[test]

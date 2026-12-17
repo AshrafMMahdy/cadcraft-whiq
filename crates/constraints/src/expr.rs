@@ -37,8 +37,7 @@ pub fn valid_name(s: &str) -> bool {
     let mut c = s.chars();
     matches!(c.next(), Some(ch) if ch.is_ascii_alphabetic() || ch == '_')
         && c.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-        && s.len() <= 64
-        && !s.eq_ignore_ascii_case("pi")
+        && !s.eq_ignore_ascii_case("pi") // (item 76: any length — a name past 64 characters was refused without the number)
 }
 
 struct Parser<'a> {

@@ -689,7 +689,7 @@ fn run_diminspect(s: &mut Session, p: &Value) -> Result<Value> {
         "none" => 2,
         other => return Err(bad("diminspect", format!("unknown shape `{other}` (round, angular, none)"))),
     };
-    let cap = |t: &str| t.chars().take(256).collect::<String>();
+    let cap = |t: &str| t.to_string(); // (item 76: the whole label and rate — they were cut to 256 characters)
     let ins = Inspection { shape, label: cap(str_param(p, "label").unwrap_or("")), rate: cap(str_param(p, "rate").unwrap_or("100%")) };
     let n = edit_dims(s, &hs, &|dm| {
         dm.marks.inspect = Some(ins.clone());

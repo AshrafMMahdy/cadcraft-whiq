@@ -245,7 +245,7 @@ fn mview_restore(s: &mut Session, p: &Value) -> Result<Value> {
     let Space::Paper(layout) = &space else { return Err(bad("mview", "not a layout")) };
     let name = str_param(p, "name").map(str::trim).filter(|n| !n.is_empty()).unwrap_or(VportConfig::ACTIVE).to_string();
     let tiles = super::super::view::config_tiles(s, &name)
-        .ok_or_else(|| EngineError::Other(format!("Could not find viewport configuration \"{}\".", name.chars().take(64).collect::<String>())))?;
+        .ok_or_else(|| EngineError::Other(format!("Could not find viewport configuration \"{}\".", name)))?;
     let rect = match (point_param(p, "p1"), point_param(p, "p2")) {
         (Some(a), Some(b)) => Bounds2::new(a, b),
         _ => printable(s, layout)?,
@@ -755,7 +755,7 @@ impl Interactive for MviewM {
                 if super::super::view::config_tiles(s, &name).is_none() {
                     return Err(EngineError::Other(format!(
                         "Could not find viewport configuration \"{}\".",
-                        name.chars().take(64).collect::<String>()
+                        name
                     )));
                 }
                 self.stage = Stage::RestoreCorner(name);

@@ -404,8 +404,10 @@ pub(super) fn json_paragraphs(p: &serde_json::Value, text: String, height: f64) 
     }
     if let Some(t) = p.get("tabs") {
         let stops = t.as_array().ok_or_else(|| bad("`tabs` must be an array of numbers"))?;
-        for v in stops.iter().take(64) {
-            let v = v.as_f64().filter(|v| v.is_finite() && (0.0..=1000.0).contains(v)).ok_or_else(|| bad("`tabs` must be an array of numbers"))?;
+        // (item 76: every stop, at any distance of 0 or more — past 64 they were dropped without a word, and one past 1,000 was refused
+        // without the range)
+        for v in stops {
+            let v = v.as_f64().filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(|| bad("`tabs` must be an array of tab positions, each a number of 0 or more"))?;
             props.tabs.push((v, TabKind::Left));
         }
         props.tabs.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -434,13 +436,17 @@ pub(super) fn json_columns(p: &serde_json::Value, text_height: f64, width: f64) 
     let heights: Vec<f64> = c
         .get("heights")
         .and_then(serde_json::Value::as_array)
-        .map(|a| a.iter().take(1000).filter_map(serde_json::Value::as_f64).filter(|v| v.is_finite() && *v > 0.0).collect())
+        .map(|a| a.iter().filter_map(serde_json::Value::as_f64).filter(|v| v.is_finite() && *v > 0.0).collect())
         .unwrap_or_default();
     let height = len("height").or_else(|| heights.iter().copied().reduce(f64::max)).unwrap_or(0.0);
     if height <= 0.0 {
         return Err(bad("columns need a positive `height`"));
     }
-    let count = c.get("count").and_then(serde_json::Value::as_u64).unwrap_or(if kind == MTextColumnType::Static { 2 } else { 1 }).clamp(1, 100);
+    // (item 76: 1 to 32,767 columns, the file format's own range, refused in words outside — it was moved into 1–100 without a word)
+    let count = match c.get("count").filter(|v| !v.is_null()) {
+        None => if kind == MTextColumnType::Static { 2 } else { 1 },
+        Some(v) => super::whole_number(v).filter(|n| (1..=32_767).contains(n)).ok_or_else(|| bad("`columns.count` must be a whole number from 1 to 32,767"))?,
+    };
     Ok(Some(MTextColumns {
         kind,
         count: u16::try_from(count).unwrap_or(2),

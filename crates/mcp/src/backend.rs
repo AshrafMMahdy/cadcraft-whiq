@@ -348,14 +348,16 @@ impl Backend for Headless {
                 s.execute(&id, &params).map_err(|e| e.to_string())
             }
             "cmdline.input" => {
-                let before = s.log.len();
-                let r = s.cmdline(&str_p("text").unwrap_or_default());
-                // Like the app: a refused line is echoed to the history (and `output`), and also
-                // reported in `error`.
-                if let Err(e) = &r {
-                    s.echo(e.to_string());
-                }
-                let out: Vec<String> = s.log.iter().skip(before).cloned().collect();
+                // (item 76 review: the output gathered whole, as the app's control channel does)
+                let (r, out) = s.captured(|s| {
+                    let r = s.cmdline(&str_p("text").unwrap_or_default());
+                    // Like the app: a refused line is echoed to the history (and `output`), and also
+                    // reported in `error`.
+                    if let Err(e) = &r {
+                        s.echo(e.to_string());
+                    }
+                    r
+                });
                 let mut st = state(s);
                 if let Some(o) = st.as_object_mut() {
                     o.insert("output".into(), json!(out));
@@ -366,25 +368,26 @@ impl Backend for Headless {
                 Ok(st)
             }
             "cmdline.script" => {
-                let before = s.log.len();
-                s.script(&str_p("text").unwrap_or_default()).map_err(|e| e.to_string())?;
-                let out: Vec<String> = s.log.iter().skip(before).cloned().collect();
+                let (r, out) = s.captured(|s| s.script(&str_p("text").unwrap_or_default()).map_err(|e| e.to_string()));
+                r?;
                 Ok(json!({"output": out, "state": state(s)}))
             }
             "cmdline.key" => {
-                let before = s.log.len();
-                let r = if str_p("key").is_some_and(|k| k.eq_ignore_ascii_case("escape") || k.eq_ignore_ascii_case("esc")) {
-                    s.cancel();
-                    Ok(())
-                } else {
-                    s.input(cadcraft_engine::Input::Enter)
-                };
-                // Like the app: a refused Enter is echoed to the history (and `output`), and also
-                // reported in `error`; the call itself succeeds.
-                if let Err(e) = &r {
-                    s.echo(e.to_string());
-                }
-                let out: Vec<String> = s.log.iter().skip(before).cloned().collect();
+                let escape = str_p("key").is_some_and(|k| k.eq_ignore_ascii_case("escape") || k.eq_ignore_ascii_case("esc"));
+                let (r, out) = s.captured(|s| {
+                    let r = if escape {
+                        s.cancel();
+                        Ok(())
+                    } else {
+                        s.input(cadcraft_engine::Input::Enter)
+                    };
+                    // Like the app: a refused Enter is echoed to the history (and `output`), and also
+                    // reported in `error`; the call itself succeeds.
+                    if let Err(e) = &r {
+                        s.echo(e.to_string());
+                    }
+                    r
+                });
                 let mut st = state(s);
                 if let Some(o) = st.as_object_mut() {
                     o.insert("output".into(), json!(out));

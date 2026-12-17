@@ -72,7 +72,7 @@ fn matching(s: &mut Session, list: &str) -> Vec<String> {
     let Ok(d) = s.doc() else { return Vec::new() };
     let mut out: Vec<String> = Vec::new();
     let mut missing = Vec::new();
-    for pat in list.split(',').map(str::trim).filter(|p| !p.is_empty()).take(1000) {
+    for pat in list.split(',').map(str::trim).filter(|p| !p.is_empty()) {
         let before = out.len();
         for l in &d.layers {
             if wildcard(pat, &l.name) && !out.iter().any(|n| n.eq_ignore_ascii_case(&l.name)) {
@@ -289,7 +289,7 @@ impl VplayerM {
                         .map(|e| e.handle)
                         .collect();
                     let mut made = Vec::new();
-                    for n in t.split(',').map(str::trim).filter(|n| !n.is_empty()).take(1000) {
+                    for n in t.split(',').map(str::trim).filter(|n| !n.is_empty()) {
                         match call(s, "layer.new", &json!({ "name": n, "newVpFreeze": true })) {
                             Ok(_) => made.push(n.to_string()),
                             Err(e) => s.echo(format!("Layer \"{n}\": {}", message(&e))),

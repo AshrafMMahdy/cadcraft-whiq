@@ -95,7 +95,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("dsettings", "Drafting Settings...", run_dsettings)
             .menu(&["Tools", "Drafting Settings..."])
             .alias(&["ds", "se"])
-            .params("{snapunit?: [x,y], gridunit?: [x,y], polarang? (degrees), gridmajor?}")
+            .params("{snapunit?: [x,y], gridunit?: [x,y], polarang? (degrees), gridmajor? (1 to 100)}")
             .enabled(always),
         CommandSpec::new("setvar", "Set Variable", run_setvar)
             .menu(&["Tools", "Inquiry", "Set Variable"])
@@ -161,8 +161,10 @@ fn run_dsettings(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(a) = p.get("polarang").and_then(Value::as_f64).filter(|a| *a > 0.0) {
         s.settings.polarang = a.to_radians();
     }
-    if let Some(m) = p.get("gridmajor").and_then(Value::as_u64) {
-        s.settings.gridmajor = (m as u32).clamp(1, 100);
+    // (item 76 fault: refused in words outside 1–100, as `setvar GRIDMAJOR` refuses it — it was moved into range without a word)
+    if let Some(v) = p.get("gridmajor").filter(|v| !v.is_null()) {
+        let m = super::whole_number(v).filter(|m| (1..=100).contains(m)).ok_or_else(|| bad("dsettings", format!("`gridmajor` takes a whole number from 1 to 100, AutoCAD's GRIDMAJOR range ({v} was sent)")))?;
+        s.settings.gridmajor = m as u32;
     }
     s.touch();
     Ok(serde_json::to_value(s.drafting_settings()).unwrap_or(Value::Null))

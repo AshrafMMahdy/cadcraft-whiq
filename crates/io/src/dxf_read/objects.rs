@@ -241,9 +241,20 @@ impl Objects {
 /// Page setup from a LAYOUT object's AcDbPlotSettings fields (sizes and margins in mm).
 pub(super) fn page_setup(t: &T) -> PageSetup {
     let mut p = PageSetup::default();
+    // AGREED LIMIT (owner, 2026-11-28): 0–100,000 mm a paper side or margin read from a page setup — a value outside (or not a number)
+    // takes the default, said — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — necessary against a
+    // damaged file (a paper of 100 m is no real sheet; the plot and the preview size pictures from it).
     let mm = |code: i32, d: f64| {
         let v = t.fd(code, d);
-        if v.is_finite() && (0.0..=100_000.0).contains(&v) { v } else { d }
+        if v.is_finite() && (0.0..=100_000.0).contains(&v) {
+            v
+        } else {
+            cadcraft_geom::limits::hit("io.page-setup", || {
+                let shown = if v.abs() >= 1e9 { format!("{v:e}") } else { format!("{v}") };
+                format!("a layout's page setup gave a paper size or margin of {shown} mm, outside 0 to 100,000 mm; the default ({d} mm) was used")
+            });
+            d
+        }
     };
     let (w, h) = (mm(44, 0.0), mm(45, 0.0));
     if w > 0.0 && h > 0.0 {

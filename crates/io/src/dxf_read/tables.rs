@@ -114,6 +114,9 @@ pub(super) fn tables(tags: &[Tag], d: &mut Drawing, rx: &mut Rx) {
             "LAYER" => {
                 let name = t.s(2).unwrap_or_default();
                 if name.is_empty() || d.layers.len() >= MAX_OBJECTS {
+                    if !name.is_empty() {
+                        table_full("layers");
+                    }
                     continue;
                 }
                 let aci = t.i(62).unwrap_or(7);
@@ -158,6 +161,9 @@ pub(super) fn tables(tags: &[Tag], d: &mut Drawing, rx: &mut Rx) {
             "LTYPE" => {
                 let name = t.s(2).unwrap_or_default();
                 if name.is_empty() || d.linetype(&name).is_some() || d.linetypes.len() >= MAX_OBJECTS {
+                    if d.linetypes.len() >= MAX_OBJECTS {
+                        table_full("linetypes");
+                    }
                     continue;
                 }
                 let pattern = ltype_pattern(&tg, &ltype_styles);
@@ -166,6 +172,9 @@ pub(super) fn tables(tags: &[Tag], d: &mut Drawing, rx: &mut Rx) {
             "STYLE" => {
                 let name = t.s(2).unwrap_or_default();
                 if name.is_empty() || d.text_styles.len() >= MAX_OBJECTS {
+                    if !name.is_empty() {
+                        table_full("text styles");
+                    }
                     continue;
                 }
                 // 70 bit 4: vertical; 71 bits 2/4: backwards / upside down.
@@ -213,6 +222,9 @@ pub(super) fn tables(tags: &[Tag], d: &mut Drawing, rx: &mut Rx) {
                 let name = t.s(2).unwrap_or_default();
                 let (h, w) = (t.fd(40, 0.0), t.fd(41, 0.0));
                 if name.is_empty() || !(h.is_finite() && w.is_finite() && h > 0.0 && w > 0.0) || d.views.len() >= MAX_OBJECTS {
+                    if d.views.len() >= MAX_OBJECTS {
+                        table_full("named views");
+                    }
                     continue;
                 }
                 // The view twist (group 50, degrees), within one turn (upstream 162cc479).
@@ -337,9 +349,10 @@ fn vport_record(d: &mut Drawing, t: &T) {
     let room = d.vports.len() < MAX_OBJECTS;
     match d.vports.iter_mut().find(|c| c.name.eq_ignore_ascii_case(&name)) {
         Some(c) if c.tiles.len() < MAX_VPORT_TILES => c.tiles.push(tile),
-        Some(_) => {}
+        // (item 76: said, as the D10 mark says)
+        Some(_) => cadcraft_geom::limits::left_out("io.vport-tiles", "viewport configuration tiles", MAX_VPORT_TILES),
         None if room => d.vports.push(VportConfig { name, tiles: vec![tile] }),
-        None => {}
+        None => table_full("viewport configurations"),
     }
 }
 
@@ -378,4 +391,19 @@ fn ltype_pattern(tags: &[Tag], styles: &HashMap<String, String>) -> Vec<DashElem
         }
     }
     out
+}
+
+/// A table of the file past the agreed most records (MAX_OBJECTS, D8): the rest left out, said (item 76 review — they were dropped
+/// without a word).
+fn table_full(what: &'static str) {
+    let key = match what {
+        "layers" => "io.table-layers",
+        "linetypes" => "io.table-linetypes",
+        "text styles" => "io.table-styles",
+        "named views" => "io.table-views",
+        _ => "io.table-vports",
+    };
+    cadcraft_geom::limits::hit(key, || {
+        format!("the file's {what} past {} records were left out (a bound against damaged files)", cadcraft_geom::limits::thousands(MAX_OBJECTS))
+    });
 }

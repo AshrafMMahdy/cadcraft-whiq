@@ -29,6 +29,7 @@ use cadcraft_doc::{AnnoDraw, Drawing, Entity, EntityKind, Handle, MAX_BLOCK_DEPT
 use super::BoxBlocks;
 
 /// The most columns or rows of a MINSERT the build draws (`blocks::insert` clamps to 1..=this).
+// AGREED LIMIT (owner, 2026-11-28): 10,000 columns and 10,000 rows of a block array (MINSERT) drawn — past it the array is drawn to it and `arrays_clamped` says so — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — necessary against a damaged file and runaway work.
 pub(crate) const MAX_ARRAY_SIDE: u32 = 10_000;
 
 /// The count when it overflowed `u64`: "more than can be counted". No real count is this exactly.

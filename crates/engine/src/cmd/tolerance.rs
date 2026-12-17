@@ -105,8 +105,16 @@ fn line_value(cmd: &str, p: &Value) -> Result<GdtLine> {
 
 /// The frame string the parameters describe.
 fn frame_text(p: &Value) -> Result<String> {
+    // (item 76: a frame past the agreed MAX_FRAME_CHARS (D68) is refused in words — a typed one was cut without a word)
+    let within = |t: String| -> Result<String> {
+        let n = t.chars().count();
+        if n > MAX_FRAME_CHARS {
+            return Err(bad("tolerance", format!("the frame's text would be {n} characters, more than the {MAX_FRAME_CHARS} a feature control frame holds; nothing was drawn")));
+        }
+        Ok(t)
+    };
     if let Some(t) = str_param(p, "text") {
-        return Ok(t.chars().take(MAX_FRAME_CHARS).collect());
+        return within(t.to_string());
     }
     let mut lines = vec![line_value("tolerance", p)?];
     if let Some(l2) = p.get("line2").filter(|v| v.is_object()) {
@@ -118,7 +126,7 @@ fn frame_text(p: &Value) -> Result<String> {
         _ => String::new(),
     };
     let f = GdtFrame { lines, height, projected: bool_or(p, "projected", false), datum_id: str_param(p, "datumId").unwrap_or("").to_string() };
-    Ok(cadcraft_doc::compose_frame(&f))
+    within(cadcraft_doc::compose_frame(&f))
 }
 
 fn current_dimstyle(s: &Session) -> String {

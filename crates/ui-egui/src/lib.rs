@@ -241,6 +241,9 @@ pub struct CadApp {
     pub spacemouse: spacemouse::State,
     pub cmd: cmdline::CmdLine,
     pub status: Option<(String, f64)>,
+    /// The bounds already said for the drawing as it is: a bound hit again while it is only redrawn is not said again every frame; an
+    /// edit or another drawing says it anew (item 76).
+    limits_said: (usize, std::collections::HashSet<String>),
     /// Drawings being read on worker threads ([`opening`]).
     pub opening: opening::Opening,
     pub integrated_titlebar: bool,
@@ -325,6 +328,7 @@ impl CadApp {
             spacemouse: spacemouse::State::default(),
             cmd: cmdline::CmdLine::default(),
             status: None,
+            limits_said: (0, std::collections::HashSet::new()),
             opening: opening::Opening::default(),
             integrated_titlebar: false,
             control_rx: None,
@@ -503,6 +507,25 @@ impl CadApp {
         self.status = Some((s.into(), now_ms()));
     }
 
+    /// WHIQ (item 76): a bound the engine hit (a damaged file's guard, a value set right, a part left out) is said where the user is:
+    /// on the command line and in the status bar (it reached only an agent's answer). True when something new was said.
+    fn say_limits(&mut self) -> bool {
+        let hits = cadcraft_geom::limits::take();
+        let now = self.session.state().ok().map_or(0, |st| std::sync::Arc::as_ptr(&st.doc) as usize);
+        if self.limits_said.0 != now {
+            self.limits_said = (now, std::collections::HashSet::new());
+        }
+        let base = |h: &String| h.rsplit_once(" (").filter(|(_, t)| t.ends_with(" times)")).map_or(h.clone(), |(b, _)| b.to_string());
+        let new: Vec<String> = hits.into_iter().filter(|h| self.limits_said.1.insert(base(h))).collect();
+        for h in &new {
+            self.session.echo(h.clone());
+        }
+        if let Some(first) = new.first() {
+            self.set_status(first.clone());
+        }
+        !new.is_empty()
+    }
+
     /// Cancel queued/in-flight screenshots (host exit). Late callbacks write nothing.
     pub fn cancel_screenshots(&mut self) {
         capture::cancel_all(self);
@@ -641,6 +664,7 @@ impl CadApp {
         // reply arriving during a later pass is never starved until the next frame.
         self.drain_control(ctx);
         self.finish_opening();
+        self.say_limits();
         // Finishing an open switches to the new drawing.
         capture::note_identity(self, ctx);
         capture::drain(self, ctx);
@@ -773,6 +797,10 @@ impl CadApp {
         if !ctx.will_discard() {
             self.ui_frames = self.ui_frames.saturating_add(1);
             capture::issue(self, &ctx);
+            // A bound hit by work this pass did (a command from the canvas, a dialog) is said now, not at the next input.
+            if self.say_limits() {
+                ctx.request_repaint();
+            }
         }
     }
 

@@ -209,6 +209,10 @@ pub(crate) fn entity_tags(m: &MLine, style_handle: &str) -> Vec<Tag> {
         t.push(Tag::f(c + 10, v.y));
         t.push(Tag::f(c + 20, v.z));
     };
+    if m.style.chars().count() > 32 {
+        // (item 76: said, as the D10 mark says)
+        cadcraft_geom::limits::hit("io.mline-style-name", || "an MLINE style name longer than 32 characters (the DXF MLINE's field) was saved cut to 32".to_string());
+    }
     t.push(Tag::s(2, m.style.chars().take(32).collect::<String>()));
     t.push(Tag::s(340, style_handle));
     t.push(Tag::f(40, finite(m.scale)));

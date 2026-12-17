@@ -99,8 +99,9 @@ pub(super) fn run_helix(s: &mut Session, p: &Value) -> Result<Value> {
     let rb = f64_req("helix", p, "baseRadius")?;
     let rt = f64_or(p, "topRadius", rb);
     let turns = f64_or(p, "turns", 3.0);
-    if !(rb > 0.0 && rt >= 0.0 && turns > 0.0 && turns <= 500.0) {
-        return Err(bad("helix", "radii must be positive and turns in (0, 500]"));
+    // (item 76 review: AutoCAD's 0.001 to 500 turns, refused in words outside — below 0.001 was raised without a word)
+    if !(rb > 0.0 && rt >= 0.0 && (0.001..=500.0).contains(&turns)) {
+        return Err(bad("helix", "the radii must be above 0 and `turns` from 0.001 to 500"));
     }
     let height = f64_or(p, "height", 1.0);
     if height.abs() > 1e12 || rb > 1e12 || rt > 1e12 {

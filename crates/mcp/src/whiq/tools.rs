@@ -604,8 +604,9 @@ impl Engine {
         // grows with the drawing; the paging fields at their longest), and each tile counts as it is sent, its whole entry with the
         // SVG's quotes escaped as JSON carries them (item 76: the raw SVG bytes were counted against the rule less a fixed 4,096, so a
         // page counted as fitting could pass the rule and have its SVGs cut).
+        // (the agreed 4,096 stays free on top: the runtime adds `documents_touched` and the call's `warnings` after this — item 76 review)
         let around = frame(Vec::new(), Some(total)).to_string().len();
-        let budget = super::answer_cap::MAX_ANSWER_CHARS.saturating_sub(around);
+        let budget = preview::answer_budget(a, ctx).saturating_sub(around);
         ctx.stage("drawing tiles", u64::try_from(total).unwrap_or(0));
         let mut out = Vec::new();
         let mut extra = Vec::new();
@@ -1652,9 +1653,7 @@ fn edit_ops(doc: &mut Doc, before: &Before, all: &[Value], atomic: bool, one: bo
                 Step::Cmd(id, p) => run(&mut doc.session, &id, p),
                 Step::Line(text) => {
                     let s = &mut doc.session;
-                    let n = s.log.len();
-                    let r = if text.contains('\n') { s.script(&text) } else { s.cmdline(&text) };
-                    let output: Vec<String> = s.log.iter().skip(n).cloned().collect();
+                    let (r, output) = s.captured(|s| if text.contains('\n') { s.script(&text) } else { s.cmdline(&text) });
                     r.map_err(engine_error)?;
                     Ok(json!({"output": output, "prompt": s.prompt_text(), "running": s.running.as_ref().map(|r| r.id.clone())}))
                 }

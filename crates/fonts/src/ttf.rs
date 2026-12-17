@@ -242,15 +242,16 @@ fn scan() -> HashMap<String, PathBuf> {
             dirs.push(PathBuf::from(h).join(".local/share/fonts"));
         }
     }
+    // (item 76 review: each folder is read once, by its real path — a folder linked into itself made the scan run for ever once its
+    // 20,000-entry cap was gone)
+    let mut seen = std::collections::HashSet::new();
     let mut stack = dirs;
-    let mut seen = 0usize;
     while let Some(d) = stack.pop() {
+        if !seen.insert(std::fs::canonicalize(&d).unwrap_or_else(|_| d.clone())) {
+            continue;
+        }
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
         for e in rd.flatten() {
-            seen += 1;
-            if seen > 20_000 {
-                return out;
-            }
             let p = e.path();
             if p.is_dir() {
                 stack.push(p);
@@ -536,7 +537,7 @@ fn clean_name(s: &str) -> String {
 }
 
 fn split_list(s: &str) -> Vec<String> {
-    s.split([',', ';']).map(clean_name).filter(|n| !n.is_empty()).take(16).collect()
+    s.split([',', ';']).map(clean_name).filter(|n| !n.is_empty()).collect() // (item 76: every name — it was 16)
 }
 
 /// FONTALT: the font used for a text style font that can't be found. Empty = the built-in

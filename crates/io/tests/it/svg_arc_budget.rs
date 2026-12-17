@@ -30,5 +30,5 @@ fn a_modest_arc_svg_still_reads() {
 fn an_arc_heavy_svg_is_rejected_by_the_vertex_budget() {
     // ~1000 arcs x up to 10_000 chords each would far exceed the 8M vertex budget.
     let err = read(&arc_bomb(30000), "a.svg");
-    assert!(err.unwrap_err().to_string().contains("SVG: too much generated geometry"));
+    assert!(err.unwrap_err().to_string().contains("vertices in all, the most an import makes"));
 }

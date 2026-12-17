@@ -114,8 +114,9 @@ fn json_key(kind: Kind) -> &'static str {
     }
 }
 
+// (item 76 fault: every object is looked at — past 5,000,000 a style used only by later objects was purged without a word)
 fn entities(d: &Drawing) -> impl Iterator<Item = &std::sync::Arc<cadcraft_doc::Entity>> {
-    d.model.iter().chain(d.layouts.iter().flat_map(|l| l.entities.iter())).chain(d.blocks.values().flat_map(|b| b.entities.iter())).take(5_000_000)
+    d.model.iter().chain(d.layouts.iter().flat_map(|l| l.entities.iter())).chain(d.blocks.values().flat_map(|b| b.entities.iter()))
 }
 
 /// The arrowhead block names a dimension's overrides set.
@@ -151,10 +152,9 @@ pub(in crate::cmd) fn used_blocks(d: &Drawing) -> HashSet<String> {
             _ => {}
         }
     }
-    let mut guard = 0;
+    // (item 76: every nested block is followed — `used` sees each name once, so it ends; past 100,000 names the rest were not followed)
     while let Some(n) = frontier.pop() {
-        guard += 1;
-        if guard > 100_000 || !used.insert(n.to_ascii_uppercase()) {
+        if !used.insert(n.to_ascii_uppercase()) {
             continue;
         }
         if let Some(b) = d.block(&n) {
@@ -261,7 +261,7 @@ pub(in crate::cmd) fn candidates(d: &Drawing, kind: Kind) -> Vec<String> {
 }
 
 fn matching(d: &Drawing, kind: Kind, names: &str) -> Vec<String> {
-    let pats: Vec<&str> = names.split(',').map(str::trim).filter(|p| !p.is_empty()).take(1000).collect();
+    let pats: Vec<&str> = names.split(',').map(str::trim).filter(|p| !p.is_empty()).collect();
     let mut m: Vec<String> = candidates(d, kind).into_iter().filter(|n| pats.iter().any(|p| wildcard(p, n))).collect();
     // WHIQ (item 29.9): a block named inside a block that stays is in use, as AutoCAD's PURGE leaves it (purge the outer block in
     // the same pass, or first): purging it alone left the outer block's reference pointing at no block.

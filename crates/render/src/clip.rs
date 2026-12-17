@@ -183,7 +183,9 @@ pub fn boundary_polygon(k: &EntityKind) -> Option<Vec<Vec2>> {
     let tol_for = |b: Bounds2| (b.width().max(b.height()) * 1e-3).max(1e-9);
     match k {
         EntityKind::LwPolyline(p) => {
+// AGREED LIMIT (owner, 2026-11-28): 1,000,000 vertices of a polyline viewport clip boundary, 100,000 control points or knots of a spline one, 6,000,000 points of clipped fill — past them the boundary is not used as a clip, or the rest of the fill is not drawn, said — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — necessary against a damaged file and runaway work.
             if p.vertices.len() > 1_000_000 {
+                cadcraft_geom::limits::hit("render.clip-boundary", || "a viewport clip boundary of more than 1,000,000 vertices was not used as a clip: the viewport shows its whole rectangle".to_string());
                 return None;
             }
             let pl = Polyline { vertices: p.vertices.clone(), closed: true };
@@ -221,6 +223,12 @@ pub fn boundary_polygon(k: &EntityKind) -> Option<Vec<Vec2>> {
         }
         EntityKind::Spline(s) => {
             if s.control.len() > 100_000 || s.knots.len() > 100_000 || s.degree > cadcraft_geom::MAX_SPLINE_DEGREE {
+                cadcraft_geom::limits::hit("render.clip-spline", || {
+                    format!(
+                        "a viewport clip boundary spline of more than 100,000 control points or knots, or of a degree past {}, was not used as a clip: the viewport shows its whole rectangle",
+                        cadcraft_geom::MAX_SPLINE_DEGREE
+                    )
+                });
                 return None;
             }
             pts = s.tessellate(tol_for(Bounds2::from_points(s.control.iter().copied())));
@@ -427,6 +435,7 @@ impl PolyClip {
                     }
                 }
                 if out.len() > 6_000_000 {
+                    cadcraft_geom::limits::hit("render.clip-fill", || "a clipped fill past 6,000,000 points was drawn in part (a bound against runaway work)".to_string());
                     return out;
                 }
             }

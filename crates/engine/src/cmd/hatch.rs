@@ -212,11 +212,38 @@ pub(crate) fn loops_at(s: &Session, p: Vec2) -> Result<Vec<HatchLoop>> {
     let space = s.space();
     let ext = d.extents(&space);
     let tol = ((ext.width() + ext.height()) * 1e-9).max(1e-9);
-    let (polys, owners) = outlines(d, &space, None);
-    // A line that ends on a flattened curve (an ellipse) can stop short of its chords.
-    let polys = cadcraft_geom::region::snap_ends(&polys, outline_tol(ext), tol);
-    let found = cadcraft_geom::region::boundary_at_gap(&polys, p, tol, gap_tolerance(d))
-        .ok_or_else(|| EngineError::Other("Valid hatch boundary not found.".into()))?;
+    // The boundary is looked for among the objects around the point first: in a window that grows (×4 a side) until the loop found lies
+    // inside it, clear of its edge, then among every object of the space. Such a loop is the one the whole space gives too: an object
+    // that could cut it or be joined to it reaches into the window, so it was looked at. (item 76 fault: every object of the space was taken every time, so
+    // any large drawing passed the agreed boundary bounds and every pick failed with the wrong cause.)
+    let span = ext.width().max(ext.height());
+    let mut half = if span.is_finite() && span > 0.0 { span / 64.0 } else { f64::INFINITY };
+    // A loop counts as found in a window only when it stays clear of the window's edge by more than what can join it to an object
+    // outside: the gap tolerance (twice, for a chain of joined ends) and the snap of ends (item 76 review). Each attempt keeps the bounds
+    // it hits apart; only the attempt kept says them.
+    let gap = gap_tolerance(d);
+    let margin = 2.0 * gap + outline_tol(ext) + tol;
+    let (owners, found) = loop {
+        let window = (half < span).then(|| Bounds2::new(p - Vec2::new(half, half), p + Vec2::new(half, half)));
+        let ((owners, found), hits) = cadcraft_geom::limits::scoped(|| {
+            let (polys, owners) = outlines(d, &space, window);
+            // A line that ends on a flattened curve (an ellipse) can stop short of its chords.
+            let polys = cadcraft_geom::region::snap_ends(&polys, outline_tol(ext), tol);
+            (owners, cadcraft_geom::region::boundary_at_gap(&polys, p, tol, gap))
+        });
+        match (found, window) {
+            (Some(f), Some(w)) if w.expand(-margin).contains_box(&Bounds2::from_points(f.outer.iter().copied())) => {
+                cadcraft_geom::limits::replay(hits);
+                break (owners, Some(f));
+            }
+            (found, None) => {
+                cadcraft_geom::limits::replay(hits);
+                break (owners, found);
+            }
+            _ => half *= 4.0,
+        }
+    };
+    let found = found.ok_or_else(|| EngineError::Other("Valid hatch boundary not found.".into()))?;
     let outer = found.outer;
     let ob = Bounds2::from_points(outer.iter().copied());
     let sources = handles_of(&owners, &found.outer_sources);

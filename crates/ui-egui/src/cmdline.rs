@@ -171,6 +171,7 @@ fn suggestions(prefix: &str) -> Vec<Suggestion> {
         }
     }
 
+    // AGREED LIMIT (owner, 2026-11-28): 8 command-line completions offered (typing more letters narrows them), and 200 lines of typed-command history — why: item 26 rule 8 (the desktop app) (classified in item 76) — arbitrary by agreement.
     out.truncate(8);
     out
 }

@@ -62,7 +62,11 @@ fn yes() -> bool {
 
 impl Helix {
     /// The values made safe: finite, radii >= 0, turns within (0, 500].
+    // AGREED LIMIT (owner, 2026-11-28): a helix's radii and height within ±1e12 drawing units and at least 0.001 turns — a damaged value is
+    // set right, said — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76; it was not said) — necessary
+    // because its tessellation follows the turns and the coordinates must stay finite.
     pub fn sanitized(mut self) -> Helix {
+        let before = self.clone();
         let fin = |v: f64, d: f64| if v.is_finite() { v } else { d };
         self.center = Vec3::new(fin(self.center.x, 0.0), fin(self.center.y, 0.0), fin(self.center.z, 0.0));
         self.base_radius = fin(self.base_radius, 1.0).abs().min(1e12);
@@ -70,6 +74,11 @@ impl Helix {
         self.height = fin(self.height, 0.0).clamp(-1e12, 1e12);
         self.turns = fin(self.turns, 3.0).clamp(1e-3, MAX_HELIX_TURNS);
         self.start_angle = fin(self.start_angle, 0.0);
+        if self != before {
+            cadcraft_geom::limits::hit("doc.helix", || {
+                "a helix's radius, height or turns that was not a number or past its range (±1e12 units, 0.001 to 500 turns) was set right".to_string()
+            });
+        }
         self
     }
 

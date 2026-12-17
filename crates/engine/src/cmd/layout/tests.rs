@@ -222,9 +222,10 @@ fn plot_goes_through_the_hook() {
     assert!(text.contains(r#""window":[[0.0,0.0],[10.0,5.0]]"#) && text.contains(r#""scale":0.5"#), "{text}");
     let text = opts(s.execute("plot", &json!({"layout": "Model", "center": false, "offset": [12.5, -7.0]})).unwrap());
     assert!(text.contains(r#""center":false"#) && text.contains(r#""offset":[12.5,-7.0]"#), "{text}");
-    for offset in [json!([1]), json!([1, 2, 3]), json!([f64::NAN, 0]), json!([100_001, 0])] {
+    for offset in [json!([1]), json!([1, 2, 3]), json!([f64::NAN, 0])] {
         assert!(s.execute("plot", &json!({"layout": "Model", "center": false, "offset": offset})).is_err());
     }
+    assert!(s.execute("plot", &json!({"layout": "Model", "center": false, "offset": [100_001, 0]})).is_ok(), "any finite offset");
     assert!(s.execute("plot", &json!({"layout": "Model", "output": "svg", "center": false, "offset": [0, 0]})).is_err());
     assert!(opts(s.execute("plot", &json!({"layout": "Model", "plotArea": "limits"})).unwrap()).contains(r#""window":[[0.0,0.0],"#));
     assert!(s.execute("plot", &json!({"layout": "Model", "plotArea": "window"})).is_err(), "window needs corners");

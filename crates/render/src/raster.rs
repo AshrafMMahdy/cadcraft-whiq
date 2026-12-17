@@ -73,6 +73,9 @@ impl Default for RasterOptions {
 
 /// Render to a pixmap. Returns `None` for zero or absurd sizes.
 pub fn render(list: &DisplayList, view: &View, o: &RasterOptions) -> Option<Pixmap> {
+    // AGREED LIMIT (owner, 2026-11-28): 16,384 pixels a side of a picture drawn — the callers hold their own sizes within it (8,192 for
+    // render, 16,384 for a plot) — why: item 26 rule 6, "Necessary limits - agreed" (classified in item 76) — necessary because a
+    // picture's pixels are held in memory whole.
     if view.width == 0 || view.height == 0 || view.width > 16384 || view.height > 16384 {
         return None;
     }

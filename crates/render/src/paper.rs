@@ -6,9 +6,6 @@
 use cadcraft_doc::{Drawing, PageSetup};
 use cadcraft_geom::{Bounds2, Vec2};
 
-/// Maximum model-space plot offset accepted by the PLOT command, in millimetres.
-pub const MAX_PLOT_OFFSET_MM: f64 = 100_000.0;
-
 /// A standard paper size (portrait: `width_mm <= height_mm`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaperSize {
@@ -111,7 +108,8 @@ impl Sheet {
     }
     /// The sheet for a page setup in a drawing whose paper units are `unit_mm` millimetres.
     pub fn from_page(page: &PageSetup, unit_mm: f64) -> Sheet {
-        let sane = |v: f64, d: f64| if v.is_finite() && v > 0.0 { v.min(100_000.0) } else { d };
+        // (item 76: no 100,000 mm cap here — the reader (io page_setup, marked) and the commands (5,080 mm) bound a paper side)
+        let sane = |v: f64, d: f64| if v.is_finite() && v > 0.0 { v } else { d };
         let w = sane(page.width_mm, 215.9);
         let h = sane(page.height_mm, 279.4);
         let (w, h) = if page.landscape { (w.max(h), w.min(h)) } else { (w.min(h), w.max(h)) };
@@ -123,6 +121,10 @@ impl Sheet {
         let printable = if l + r < size.x && b + t < size.y {
             Bounds2::new(Vec2::new(l, b), Vec2::new(size.x - r, size.y - t))
         } else {
+            // (item 76 review: said — margins that leave no printable area were dropped without a word)
+            cadcraft_geom::limits::hit("plot.margins-area", || {
+                "the page's margins leave no printable area on its paper: the whole sheet was used (set margins that fit the paper)".to_string()
+            });
             Bounds2::new(Vec2::ZERO, size)
         };
         Sheet { size, printable, unit_mm: u }

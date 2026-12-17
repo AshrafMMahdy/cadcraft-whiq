@@ -683,12 +683,12 @@ fn page_rows(
                 }
             })
             .response
-            .on_hover_text("Distance from the printable area's lower-left corner; values range from −100000 to 100000 mm");
+            .on_hover_text("Distance from the printable area's lower-left corner, in mm");
             ui.end_row();
         }
-        if supported && !*center && offset_mm.iter().any(|v| !v.is_finite() || v.abs() > cadcraft_render::paper::MAX_PLOT_OFFSET_MM) {
+        if supported && !*center && offset_mm.iter().any(|v| !v.is_finite()) {
             ui.label("");
-            ui.colored_label(Tokens::get().warn, "Offsets must be within ±100000 mm");
+            ui.colored_label(Tokens::get().warn, "Offsets must be numbers");
             ui.end_row();
         }
     }
@@ -762,7 +762,7 @@ fn apply_page_change(page: &mut cadcraft_doc::PageSetup, key: &str, v: &Value) {
                 page.height_mm = ps.height_mm;
             }
         }
-        "plotStyleTable" => page.plot_style_table = v.as_str().unwrap_or_default().chars().take(260).collect(),
+        "plotStyleTable" => page.plot_style_table = v.as_str().unwrap_or_default().chars().take(cadcraft_doc::MAX_STYLE_TABLE_NAME).collect(),
         "plotArea" => page.plot_area = v.as_str().unwrap_or("extents").into(),
         "scale" => page.scale = v.as_f64().filter(|s| s.is_finite() && *s > 0.0).unwrap_or(page.scale),
         _ => {

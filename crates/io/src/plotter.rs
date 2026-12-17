@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::{IoError, PdfOptions, Result, pdf};
 
 /// Largest PNG plot (pixels); larger sheets are drawn at a lower resolution.
-// AGREED LIMIT (owner, 2026-11-28): MAX_PNG_PIXELS: f64 = 40.0e6; .min(16384.0 / w.max(h)); resolution … .unwrap_or(300.0).clamp(50.0, 2400.0) — a plotted PNG (edit's plot to PNG) is drawn at a lower resolution past 40 MP or 16,384 px; dpi default 300 held to 50–2,400; said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D56]
+// AGREED LIMIT (owner, 2026-11-28): MAX_PNG_PIXELS: f64 = 40.0e6; .min(16384.0 / w.max(h)); resolution … .unwrap_or(300.0) — a plotted PNG (edit's plot to PNG) is drawn at a lower resolution past 40 MP or 16,384 px; dpi default 300, a resolution outside 50–2,400 refused in words (validate_plot_offset_json; item 76: the mark said "held to", a clamp no value reached); said in the answer's warnings when it is hit — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement. [D56]
 pub const MAX_PNG_PIXELS: f64 = 40.0e6;
 
 /// Plot `space` with JSON options (the engine's `plot` hook): PDF unless `output` is `png` or
@@ -73,7 +73,7 @@ fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
     let o = PdfOptions::from_json(opts);
     let (sheet, page) = sheet(d, space, &o)?;
     // (item 26 rule 1: a resolution outside 50–2,400 dpi is refused by `validate_plot_offset_json`, not held to it)
-    let dpi = opts.get("resolution").and_then(Value::as_f64).filter(|r| r.is_finite()).unwrap_or(300.0).clamp(50.0, 2400.0);
+    let dpi = opts.get("resolution").and_then(Value::as_f64).filter(|r| r.is_finite()).unwrap_or(300.0);
     // Pixels per paper unit, lowered so the image stays within the caps.
     let mut k = sheet.unit_mm / 25.4 * dpi;
     let (w, h) = (sheet.size.x * k, sheet.size.y * k);
@@ -279,9 +279,11 @@ mod tests {
     fn invalid_and_unsupported_plot_offsets_are_reported() {
         let d = drawing();
         let model = Space::Model;
-        for offset in [json!([1]), json!([1, 2, 3]), json!([1, "2"]), json!([f64::NAN, 2]), json!([100_001, 0])] {
+        for offset in [json!([1]), json!([1, 2, 3]), json!([1, "2"]), json!([f64::NAN, 2])] {
             assert!(plot(&d, &model, &json!({"offset": offset})).is_err());
         }
+        // (item 76: any finite offset, as AutoCAD's plot offset — the 100,000 mm bound was not AutoCAD's)
+        assert!(plot(&d, &model, &json!({"center": false, "offset": [100_001, -250_000]})).is_ok());
         let err = plot(&d, &model, &json!({"output": "svg", "center": false, "offset": [0, 0]})).unwrap_err();
         assert!(err.to_string().contains("not supported for SVG"));
         assert!(plot(&d, &model, &json!({"output": "svg", "center": true})).unwrap().starts_with(b"<svg"));

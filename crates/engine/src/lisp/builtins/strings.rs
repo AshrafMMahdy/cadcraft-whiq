@@ -64,16 +64,45 @@ pub(super) fn atoi(a: &[Value]) -> R {
 pub(super) fn atof(a: &[Value]) -> R {
     arity(a, 1, 1)?;
     let s = string(&a[0])?;
-    // The longest prefix (of the first 64 characters) that reads as a finite number.
-    let t: String = s.trim_start().chars().take(64).collect();
-    let ends: Vec<usize> = t.char_indices().map(|(i, _)| i).skip(1).chain(std::iter::once(t.len())).collect();
-    let v = ends.iter().rev().find_map(|&e| t.get(..e).and_then(|p| p.parse::<f64>().ok()).filter(|v| v.is_finite() && !p_is_word(&t[..e])));
+    // The longest number at the start of the whole text, found in one pass (item 76: it read the first 64 characters; item 76 review:
+    // trying every prefix of the whole text made it a square).
+    let t = s.trim_start();
+    let v = t.get(..float_prefix(t)).and_then(|p| p.parse::<f64>().ok()).filter(|v| v.is_finite());
     Ok(Value::Real(v.unwrap_or(0.0)))
 }
 
-/// Words Rust reads as numbers that C's `atof` doesn't ("inf", "nan", "infinity").
-fn p_is_word(p: &str) -> bool {
-    p.chars().any(|c| c.is_ascii_alphabetic() && !matches!(c, 'e' | 'E'))
+/// The length of the number C's `atof` reads at the start of `t`: a sign, digits with one decimal point (at least one digit), and an
+/// exponent when digits follow it; 0 when there is none.
+fn float_prefix(t: &str) -> usize {
+    let b = t.as_bytes();
+    let digits_from = |mut k: usize| {
+        while b.get(k).is_some_and(u8::is_ascii_digit) {
+            k += 1;
+        }
+        k
+    };
+    let mut i = usize::from(matches!(b.first(), Some(b'+' | b'-')));
+    let int_end = digits_from(i);
+    let mut n = int_end - i;
+    i = int_end;
+    if b.get(i) == Some(&b'.') {
+        let frac_end = digits_from(i + 1);
+        n += frac_end - (i + 1);
+        if n > 0 {
+            i = frac_end;
+        }
+    }
+    if n == 0 {
+        return 0;
+    }
+    if matches!(b.get(i), Some(b'e' | b'E')) {
+        let k = i + 1 + usize::from(matches!(b.get(i + 1), Some(b'+' | b'-')));
+        let e = digits_from(k);
+        if e > k {
+            i = e;
+        }
+    }
+    i
 }
 
 pub(super) fn chr(a: &[Value]) -> R {

@@ -157,6 +157,8 @@ pub(crate) fn run_cmds(a: &RunArgs, io: &mut Streams) -> Result {
     let framing = a.framing.framing();
     let (save, export_to) = (a.save.as_deref(), a.export.as_deref());
     let mut s = Session::empty();
+    // (item 76 review: every line the run writes is printed — the history keeps 5,000)
+    s.capture_start();
     for d in &a.drawings {
         match d {
             Drawing::File(f) => open(&mut s, f)?,
@@ -209,7 +211,7 @@ pub(crate) fn run_cmds(a: &RunArgs, io: &mut Streams) -> Result {
             }
         }
     }
-    for l in &s.log {
+    for l in &s.capture_end() {
         io.errln(format_args!("{l}"));
     }
     if let Some(p) = save {

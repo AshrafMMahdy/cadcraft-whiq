@@ -63,7 +63,8 @@ pub struct Env {
     pub pending_block: Option<(cadcraft_doc::Block, Vec<cadcraft_doc::Entity>)>,
     /// The command history's length after LISP last printed a line: when something else wrote since
     /// (a prompt, a command's echo), a leading newline only ends that line.
-    pub printed_at: Option<usize>,
+    /// The history mark after LISP's last printed line ([`crate::Session::log_mark`]: a trim of the history does not move it).
+    pub printed_at: Option<u64>,
 }
 
 impl Default for Env {
@@ -405,17 +406,17 @@ impl Session {
             let line = line.trim_end_matches(['\n', '\r']).to_string();
             // `(princ "\nText")` after a prompt or a command's echo ends that line instead of
             // leaving an empty one; after LISP's own line it does print an empty line.
-            if line.is_empty() && env.printed_at != Some(self.log.len()) {
-                env.printed_at = Some(self.log.len());
+            if line.is_empty() && env.printed_at != Some(self.log_mark()) {
+                env.printed_at = Some(self.log_mark());
                 continue;
             }
             self.echo(line);
-            env.printed_at = Some(self.log.len());
+            env.printed_at = Some(self.log_mark());
         }
         if all && !env.out.is_empty() {
             let line = std::mem::take(&mut env.out);
             self.echo(line);
-            env.printed_at = Some(self.log.len());
+            env.printed_at = Some(self.log_mark());
         }
     }
 

@@ -375,7 +375,7 @@ impl Interactive for StretchM {
                 let mut out: Vec<EntityKind> = self
                     .objs
                     .iter()
-                    .take(500)
+                    .take(crate::DRAG_PREVIEW)
                     .filter_map(|h| doc.entity(*h))
                     .map(|e| {
                         let mut e = (**e).clone();

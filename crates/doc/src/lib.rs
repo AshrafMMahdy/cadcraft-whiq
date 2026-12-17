@@ -400,7 +400,8 @@ impl Drawing {
         let mut i = 1usize;
         loop {
             let n = format!("{prefix}{i}");
-            if self.block(&n).is_none() || i > 1_000_000 {
+            // (no bound: a free name is found within one more try than the drawing has blocks — item 76, it was 1,000,000)
+            if self.block(&n).is_none() {
                 return n;
             }
             i += 1;

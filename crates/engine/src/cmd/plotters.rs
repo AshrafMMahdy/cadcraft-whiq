@@ -252,7 +252,7 @@ pub fn page_device(cmd: &str, p: &Value, page: &mut PageSetup) -> Result<bool> {
                 Ok(true)
             }
             None if given.is_some() => {
-                let known: Vec<&str> = dev.papers.iter().map(|x| x.name.as_str()).take(50).collect();
+                let known: Vec<&str> = dev.papers.iter().map(|x| x.name.as_str()).collect(); // (item 76: every paper — a device holds the agreed most; it named 50)
                 Err(bad(cmd, format!("plotter `{}` has no paper `{name}` (papers: {})", dev.name, known.join(", "))))
             }
             None => Ok(false),
@@ -297,7 +297,7 @@ pub(crate) fn plot_options(s: &Session, p: &Value, cmd: &str) -> Result<Value> {
         Some(name) => match device_paper(&dev, name) {
             Some(pp) => Some(pp),
             None => {
-                let known: Vec<&str> = dev.papers.iter().map(|x| x.name.as_str()).take(50).collect();
+                let known: Vec<&str> = dev.papers.iter().map(|x| x.name.as_str()).collect(); // (item 76: every paper — a device holds the agreed most; it named 50)
                 return Err(bad(cmd, format!("plotter `{}` has no paper `{name}` (papers: {})", dev.name, known.join(", "))));
             }
         },
@@ -448,7 +448,7 @@ fn mm_param(cmd: &str, v: &Value, key: &str) -> Result<Option<f64>> {
 /// Apply the editable fields of `p` to `c`.
 fn edit_device(cmd: &str, c: &mut PlotterConfig, p: &Value) -> Result<()> {
     if let Some(d) = str_param(p, "description") {
-        c.description = d.chars().take(1000).collect();
+        c.description = d.to_string(); // (item 76: the whole description — it was cut to 1,000 characters)
     }
     if let Some(o) = p.get("output") {
         c.output = o.as_str().and_then(PlotOutput::parse).ok_or_else(|| bad(cmd, "`output` must be pdf, png or svg"))?;
@@ -486,7 +486,8 @@ fn edit_device(cmd: &str, c: &mut PlotterConfig, p: &Value) -> Result<()> {
             Some(m) => {
                 let a: Vec<f64> = m.as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
                 match a[..] {
-                    [l, b, r, t] if a.iter().all(|v| v.is_finite() && (0.0..=1000.0).contains(v)) && l + r < w.min(h) && b + t < w.max(h) => {
+                    // (item 76: the printable area is the bound — the unmarked 1,000 mm on top of it is gone)
+                    [l, b, r, t] if a.iter().all(|v| v.is_finite() && *v >= 0.0) && l + r < w.min(h) && b + t < w.max(h) => {
                         [l, b, r, t]
                     }
                     _ => return Err(bad(cmd, "`paper.margins` must be [left, bottom, right, top] in mm, leaving a printable area")),

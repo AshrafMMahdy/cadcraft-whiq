@@ -570,7 +570,7 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value> {
         "blocks": d.blocks.keys().filter(|k| !k.starts_with('*')).cloned().collect::<Vec<_>>(),
         "layouts": d.layouts.iter().map(|l| l.name.clone()).collect::<Vec<_>>(),
         "selection": st.selection.iter().map(|h| h.hex()).collect::<Vec<_>>(),
-        "undo": st.undo.iter().rev().take(20).map(|u| u.label.clone()).collect::<Vec<_>>(),
+        "undo": st.undo.iter().rev().map(|u| u.label.clone()).collect::<Vec<_>>(), // (item 76: every step held, newest first — it was 20; an answer too long is cut by the answer rule and saved whole)
         "view": { "center": [st.view().center.x, st.view().center.y], "height": st.view().height },
         // Records of the file the drawing came from that the reader could not place.
         "skipped": { "count": d.skipped_records.values().fold(0usize, |a, n| a.saturating_add(*n)), "sections": d.skipped_records },

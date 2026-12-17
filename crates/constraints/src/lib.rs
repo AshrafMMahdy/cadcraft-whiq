@@ -944,3 +944,8 @@ pub fn glyphs(d: &Drawing) -> Vec<Glyph> {
 
 #[cfg(test)]
 mod tests;
+
+/// A bound of the constraint work was hit: said in the answer (item 76).
+pub(crate) fn left_out_note(text: &'static str) {
+    cadcraft_geom::limits::hit(text, || text.to_string());
+}

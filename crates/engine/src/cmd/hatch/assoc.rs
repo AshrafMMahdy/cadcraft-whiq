@@ -127,13 +127,23 @@ pub(super) fn detach(h: &mut Hatch) {
     h.loops.iter_mut().for_each(|l| l.sources.clear());
 }
 
+fn loops_note() {
+    cadcraft_geom::limits::hit("hatch.assoc-pairs", || {
+        "a hatch of very many loops was not compared loop by loop (past 4,000,000 pairs): it was taken as changed, and its link to its boundary objects was not kept".to_string()
+    });
+}
+
 /// Loops of `h` that aren't loops of `prev` (a hatch split by HATCHEDIT, or one that lost an
 /// island, keeps the rest unchanged).
 fn reshaped(prev: &Hatch, h: &Hatch) -> bool {
     if prev.loops.len() == h.loops.len() {
         return prev.loops.iter().zip(&h.loops).any(|(a, b)| a.vertices != b.vertices);
     }
+    // AGREED LIMIT (owner, 2026-11-28): 4,000,000 loop pairs compared to see whether an associative hatch changed — past it the hatch is
+    // taken as changed (and an edit of its loops as not keeping them), said — why: item 26 rule 5, "Timers, memory, and safety - agreed"
+    // (classified in item 76) — necessary because every loop is compared with every loop.
     if prev.loops.len().saturating_mul(h.loops.len()) > 4_000_000 {
+        loops_note();
         return true;
     }
     h.loops.iter().any(|l| !prev.loops.iter().any(|q| q.vertices == l.vertices))
@@ -143,6 +153,7 @@ fn reshaped(prev: &Hatch, h: &Hatch) -> bool {
 /// loops must still match their source objects; a hatch moved on its own must not keep its link.
 fn valid_loop_edit(prev: &Hatch, h: &Hatch, after: &Drawing) -> bool {
     if prev.loops.len().saturating_mul(h.loops.len()) > 4_000_000 {
+        loops_note();
         return false;
     }
     h.loops.iter().all(|l| {

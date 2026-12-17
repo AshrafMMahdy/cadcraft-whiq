@@ -36,7 +36,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("import", "Import...", run_import)
             .menu(&["File", "Import..."])
             .alias(&["imp"])
-            .params("{path | data: base64, name?: \"x.dwg\"} (DXF or DWG), at?: [x,y] (default 0,0), scale?: (default 1) → {imported, handles, layers, styles, blocks}"),
+            .params("{path | data: base64, name?: \"x.dwg\"} (DXF or DWG), at?: [x,y] (default 0 0), scale?: (default 1; 1e-9 to 1e9 either sign) → {imported, handles, layers, styles, blocks}"),
         CommandSpec::new("export", "Export...", run_export)
             .menu(&["File", "Export..."])
             .alias(&["exp"])
@@ -212,8 +212,11 @@ fn run_import(s: &mut Session, p: &Value) -> Result<Value> {
     let scale = match p.get("scale") {
         Some(v) => v
             .as_f64()
+            // AGREED LIMIT (owner, 2026-11-28): an IMPORT scale of 1e-9 to 1e9 (either sign), refused in words outside — why: item 26
+            // rule 6, "Necessary limits - agreed" (classified in item 76; the refusal did not name it) — necessary because past it a
+            // drawing's coordinates lose their precision or pass the largest number.
             .filter(|k| k.is_finite() && (1e-9..=1e9).contains(&k.abs()))
-            .ok_or_else(|| bad("import", "`scale` must be a non-zero number"))?,
+            .ok_or_else(|| bad("import", "`scale` must be a number from 1e-9 to 1e9 (or -1e9 to -1e-9 to mirror)"))?,
         None => 1.0,
     };
     let (bytes, name) = if let Some(path) = str_param(p, "path") {

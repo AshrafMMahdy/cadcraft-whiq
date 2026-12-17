@@ -1,6 +1,10 @@
 use super::view::{ModelTiles, View, usable_view};
 use super::{Arc, Drawing, Handle, Space, blockedit, undoctl};
 
+// AGREED LIMIT (owner, 2026-11-28): 10 views kept for ZOOM Previous, the oldest dropped — why: AutoCAD's own ("You can restore up to 10
+// previous views"; item 76: it was 50) — the app's own figure.
+pub const VIEW_HISTORY: usize = 10;
+
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub label: String,
@@ -28,6 +32,7 @@ pub struct DocState {
     /// MSPACE: the layout viewport whose model space is being edited (None = paper space).
     pub mspace: Option<Handle>,
     pub views: Vec<(Space, View)>,
+    /// The views ZOOM Previous goes back to, oldest first, at most [`VIEW_HISTORY`].
     pub view_history: Vec<View>,
     pub uid: u64,
     /// The drawing is saved as binary DXF (it was opened from one, or last saved as one).
@@ -180,7 +185,7 @@ impl DocState {
         }
         if old != v {
             self.view_history.push(old);
-            if self.view_history.len() > 50 {
+            if self.view_history.len() > VIEW_HISTORY {
                 self.view_history.remove(0);
             }
         }

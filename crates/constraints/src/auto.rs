@@ -60,6 +60,9 @@ fn collect(d: &Drawing, handles: &[Handle]) -> Geo {
             }
             EntityKind::LwPolyline(p) => {
                 let n = p.vertices.len();
+                if n > 4096 {
+                    crate::left_out_note("polylines of more than 4,096 vertices were left out of constraint inference (AUTOCONSTRAIN, CONSTRAINTINFER)");
+                }
                 if !(2..=4096).contains(&n) {
                     continue;
                 }
@@ -80,6 +83,12 @@ fn collect(d: &Drawing, handles: &[Handle]) -> Geo {
             _ => {}
         }
     }
+    // AGREED LIMIT (owner, 2026-11-28): AUTOCONSTRAIN looks at 1,000 points, 1,000 lines and 1,000 curves, from polylines of up to 4,096
+    // vertices — the rest are left out, said — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) —
+    // necessary because every pair is compared (the work grows as a square).
+    if g.points.len() > 1000 || g.lines.len() > 1000 || g.curves.len() > 1000 {
+        crate::left_out_note("constraint inference (AUTOCONSTRAIN, CONSTRAINTINFER) looked at the first 1,000 points, 1,000 lines and 1,000 curves; constrain fewer objects at a time to reach the rest");
+    }
     g.points.truncate(1000);
     g.lines.truncate(1000);
     g.curves.truncate(1000);
@@ -96,7 +105,8 @@ fn ang_between(d1: Vec2, d2: Vec2) -> f64 {
 /// vertical, collinear, perpendicular, parallel, equal). Apply them one by one with
 /// [`crate::add`], skipping the ones it refuses as redundant.
 pub fn infer(d: &Drawing, handles: &[Handle], o: &InferOptions) -> Vec<Constraint> {
-    let tol = if o.distance_tolerance.is_finite() { o.distance_tolerance.clamp(0.0, 1e9) } else { 0.05 };
+    // (AUTOCONSTRAIN and CONSTRAINTSETTINGS refuse a tolerance outside 0 and up, 0–45°; these keep a file's damaged value within them)
+    let tol = if o.distance_tolerance.is_finite() { o.distance_tolerance.max(0.0) } else { 0.05 };
     let atol = if o.angle_tolerance.is_finite() { o.angle_tolerance.clamp(0.0, 45.0).to_radians() } else { 1f64.to_radians() };
     // Resolve the allowed type names into a set once, so membership is O(1) per candidate instead
     // of re-scanning the whole (attacker-controllable) `o.types` list for every geometric match
@@ -189,6 +199,10 @@ pub fn infer(d: &Drawing, handles: &[Handle], o: &InferOptions) -> Vec<Constrain
             push(ConstraintKind::Equal, vec![*ra, *rb]);
         }
     }
+    if out.len() >= MAX_CANDIDATES {
+        // (item 76 review: the agreed 2,000 candidates (E41) said when reached)
+        crate::left_out_note("constraint inference stopped at 2,000 candidate constraints; constrain fewer objects at a time to reach the rest");
+    }
     out
 }
 
@@ -209,7 +223,7 @@ pub const INFER_TYPES: [ConstraintKind; 6] = [
 /// tolerances in `o` are expected to be tight. Only [`INFER_TYPES`] (and `o.types`, when set)
 /// are returned, each involving a placed object.
 pub fn infer_placed(d: &Drawing, placed: &[Handle], others: &[Handle], o: &InferOptions) -> Vec<Constraint> {
-    let tol = if o.distance_tolerance.is_finite() { o.distance_tolerance.clamp(0.0, 1e9) } else { 0.0 };
+    let tol = if o.distance_tolerance.is_finite() { o.distance_tolerance.max(0.0) } else { 0.0 };
     let mut all: Vec<Handle> = placed.iter().take(MAX_OBJECTS).copied().collect();
     for h in others {
         if all.len() >= MAX_OBJECTS {
@@ -289,6 +303,9 @@ pub fn infer_placed(d: &Drawing, placed: &[Handle], others: &[Handle], o: &Infer
     let n = out.iter().take_while(|c| c.kind == ConstraintKind::Coincident).count();
     out.splice(n..n, extra);
     out.extend(on);
+    if out.len() >= MAX_CANDIDATES {
+        crate::left_out_note("constraint inference stopped at 2,000 candidate constraints; constrain fewer objects at a time to reach the rest");
+    }
     out
 }
 

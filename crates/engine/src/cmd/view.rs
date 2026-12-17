@@ -371,7 +371,7 @@ impl ZoomM {
         let st = s.state_mut()?;
         let v = st.view();
         st.view_history.push(v);
-        if st.view_history.len() > 50 {
+        if st.view_history.len() > crate::doc_state::VIEW_HISTORY {
             st.view_history.remove(0);
         }
         self.stage = ZoomStage::Realtime;

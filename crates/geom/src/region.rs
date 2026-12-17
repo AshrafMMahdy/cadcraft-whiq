@@ -18,6 +18,20 @@ use crate::{Bounds2, Line, Vec2, line_line, point_in_polygon, shoelace};
 // AGREED LIMIT (owner, 2026-11-28): MAX_SEGMENTS = 60_000, MAX_ISLANDS = 4096, MAX_GAP_ENDS = 50_000, MAX_GAP_PAIRS = 5_000_000, MAX_PAIR_VISITS = 60_000_000 — boundary/island detection (hatch, boundary) stops at these — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [D65]
 pub const MAX_SEGMENTS: usize = 60_000;
 
+/// A boundary bound was hit: said, so the "no boundary" answer has its cause beside it (item 76).
+fn too_big() {
+    crate::limits::hit("region.bounds", || {
+        "the objects around the point pass what a boundary search takes (60,000 segments, 20,000,000 crossings tested, 60,000,000 pair visits): no boundary was found among them — hatch a smaller area, or turn off layers you do not need".to_string()
+    });
+}
+
+/// A gap or end bound of the boundary search was hit: said (item 76 review — the D65 bounds stopped without a word).
+fn gaps_left() {
+    crate::limits::hit("region.gaps", || {
+        "a boundary search stopped closing gaps and joining ends past its bounds (50,000 open ends, 5,000,000 end pairs): some gaps were left open".to_string()
+    });
+}
+
 /// Upper bound on islands reported for one boundary (hostile input with many tiny shapes).
 pub const MAX_ISLANDS: usize = 4096;
 
@@ -91,10 +105,14 @@ fn build(polys: &[Vec<Vec2>], tol: f64) -> Option<Graph> {
             }
         }
         if segs.len() > MAX_SEGMENTS {
+            too_big();
             return None;
         }
     }
     if segs.is_empty() || segs.len() > MAX_SEGMENTS {
+        if !segs.is_empty() {
+            too_big();
+        }
         return None;
     }
     // Split points per segment (parameters), found with a uniform grid.
@@ -138,13 +156,18 @@ fn build(polys: &[Vec<Vec2>], tol: f64) -> Option<Graph> {
             for &j in list.iter().skip(k + 1) {
                 visits += 1;
                 if visits > MAX_PAIR_VISITS {
+                    too_big();
                     return None;
                 }
                 if i == j || !tested.insert((i.min(j), i.max(j))) {
                     continue;
                 }
                 split_pair(&segs, &mut splits, i, j);
+                // AGREED LIMIT (owner, 2026-11-28): 20,000,000 segment pairs tested while a boundary is built, and the first 64 ray
+                // crossings tried for the loop around a point — past them no boundary is found, said — why: item 26 rule 5, "Timers,
+                // memory, and safety - agreed" (classified in item 76, with D65 above) — necessary because the pairs grow as a square.
                 if tested.len() > 20_000_000 {
+                    too_big();
                     return None;
                 }
             }
@@ -157,6 +180,7 @@ fn build(polys: &[Vec<Vec2>], tol: f64) -> Option<Graph> {
             }
             split_pair(&segs, &mut splits, i, j);
             if tested.len() > 20_000_000 {
+                too_big();
                 return None;
             }
         }
@@ -213,7 +237,11 @@ fn build_gap(polys: &[Vec<Vec2>], tol: f64, gap: f64) -> Option<Graph> {
         return Some(g);
     }
     let mut ends: Vec<(Vec2, usize)> =
-        g.adj.iter().enumerate().filter(|(_, ns)| ns.len() == 1).filter_map(|(u, _)| Some((*g.pts.get(u)?, u))).take(MAX_GAP_ENDS).collect();
+        g.adj.iter().enumerate().filter(|(_, ns)| ns.len() == 1).filter_map(|(u, _)| Some((*g.pts.get(u)?, u))).take(MAX_GAP_ENDS + 1).collect();
+    if ends.len() > MAX_GAP_ENDS {
+        gaps_left();
+        ends.truncate(MAX_GAP_ENDS);
+    }
     ends.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
     let mut joined = vec![false; ends.len()];
     let mut budget = MAX_GAP_PAIRS;
@@ -222,7 +250,11 @@ fn build_gap(polys: &[Vec<Vec2>], tol: f64, gap: f64) -> Option<Graph> {
         let lo = ends.partition_point(|e| e.0.x < pu.x - gap);
         let mut best: Option<(f64, usize)> = None;
         for (j, &(pv, v)) in ends.iter().enumerate().skip(lo) {
-            if pv.x > pu.x + gap || budget == 0 {
+            if pv.x > pu.x + gap {
+                break;
+            }
+            if budget == 0 {
+                gaps_left();
                 break;
             }
             budget -= 1;
@@ -313,7 +345,20 @@ fn outer_face(g: &Graph, p: Vec2) -> Option<Vec<usize>> {
     }
     hits.sort_by(|x, y| x.0.total_cmp(&y.0));
     let max_steps = g.pts.len().saturating_mul(2).max(16);
-    for (_, a, b) in hits.into_iter().take(64) {
+    if hits.len() > 64 {
+        // (said only when no loop is found among the 64 below)
+        let n = hits.len();
+        let found = try_crossings(g, p, hits.into_iter().take(64), max_steps);
+        if found.is_none() {
+            crate::limits::hit("region.crossings", || format!("a boundary search tried the 64 nearest of {n} lines to the right of the point and found no loop around it"));
+        }
+        return found;
+    }
+    try_crossings(g, p, hits.into_iter(), max_steps)
+}
+
+fn try_crossings(g: &Graph, p: Vec2, hits: impl Iterator<Item = (f64, usize, usize)>, max_steps: usize) -> Option<Vec<usize>> {
+    for (_, a, b) in hits {
         let (pa, pb) = (*g.pts.get(a)?, *g.pts.get(b)?);
         let (u, v) = if (pb - pa).cross(p - pa) > 0.0 { (a, b) } else { (b, a) };
         if let Some(ids) = trace(g, u, v, max_steps)
@@ -427,6 +472,8 @@ fn islands(g: &Graph, outer: &[usize], p: Vec2) -> Vec<Island> {
     let mut out = Vec::new();
     for (c, u) in starts {
         if out.len() >= MAX_ISLANDS {
+            // (item 76 review: said — the islands past it are filled over)
+            crate::limits::hit("region.islands", || "a boundary's islands past 4,096 were not kept: the hatch fills over them".to_string());
             break;
         }
         let Some(&pu) = core.pts.get(u) else { continue };
@@ -513,7 +560,10 @@ pub fn snap_ends(polys: &[Vec<Vec2>], snap: f64, tol: f64) -> Vec<Vec<Vec2>> {
             if !e.is_finite() {
                 continue;
             }
-            let Ok(near) = nearest_curve(polys, i, e, snap, tol, &mut budget) else { break 'ends };
+            let Ok(near) = nearest_curve(polys, i, e, snap, tol, &mut budget) else {
+                gaps_left();
+                break 'ends;
+            };
             let Some((j, k, t, q)) = near else { continue };
             let Some(slot) = out.get_mut(i).and_then(|v| if at_end { v.last_mut() } else { v.first_mut() }) else { continue };
             *slot = q;

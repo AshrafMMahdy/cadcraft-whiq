@@ -221,6 +221,8 @@ impl Session {
         if let Some(f) = self.parse_modifier(prompt, t) {
             if self.point_mods.len() >= MAX_FRAMES {
                 self.echo("Too many point modifiers.");
+                // (item 76: said in the answer's warnings too, as the mark says — it was only echoed on the command line)
+                cadcraft_geom::limits::hit("pointmod.frames", || format!("a point modifier past {MAX_FRAMES} pending ones was ignored (\"Too many point modifiers.\")"));
                 return Some(Ok(()));
             }
             match f {

@@ -83,7 +83,7 @@ pub(super) fn grip_at(app: &CadApp, xf: &Xf, hover: Option<Pos2>) -> Option<(Han
     if !app.session.shows_grips(sel.len()) {
         return None;
     }
-    for h in sel.iter().take(200) {
+    for h in &sel { // (item 76: GRIPOBJLIMIT governs, as in AutoCAD — a second cap of 200 hid grips it allowed)
         let e = st.doc.entity(*h)?;
         if st.doc.layer(&e.common.layer).is_some_and(|l| l.locked) {
             continue;

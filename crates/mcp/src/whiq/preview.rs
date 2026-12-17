@@ -1247,9 +1247,10 @@ pub fn boxed_blocks(d: &Drawing, a: &Value) -> Result<Vec<String>, ToolError> {
 
 /// The budget a picture refusal's lists are fitted to: the answer rule's 131,072 characters less room for the answer around the
 /// refusal (WHIQ item 26, rule 2: there is no `max_bytes` / `--max-result-bytes` any more; the tiles of `render` are measured whole).
-// AGREED LIMIT (owner, 2026-11-28): 4,096 characters — kept free around a picture refusal fitted to the answer rule (the error's code,
-// hint and the answer's own fields) — why: item 26 rule 6, "Necessary limits - agreed" (classified in item 76) — necessary because the
-// refusal is fitted by measuring it alone and the answer around it must still be within the rule.
+// AGREED LIMIT (owner, 2026-11-28): 4,096 characters — kept free around a picture refusal fitted to the answer rule, and around a `render`
+// page (the error's code and hint; the fields the runtime adds after the tool: `documents_touched`, the call's `warnings`) — why: item
+// 26 rule 6, "Necessary limits - agreed" (classified in item 76) — necessary because the answer is measured before those are added and
+// must still be within the rule.
 pub fn answer_budget(_a: &Value, _ctx: &Ctx) -> usize {
     super::answer_cap::MAX_ANSWER_CHARS - 4096
 }

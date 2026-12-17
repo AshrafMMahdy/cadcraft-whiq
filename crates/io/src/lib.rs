@@ -200,7 +200,15 @@ pub fn write_framed(d: &Drawing, name: impl AsRef<Path>, window: Option<Bounds2>
     match format {
         Some(Format::Dxf | Format::Dwg) => write_with(d, name, &SaveOptions::default()),
         Some(Format::Svg) => Ok(svg::export_window(d, &Space::Model, window).into_bytes()),
-        Some(Format::Png) => png_framed(d, &Space::Model, 2400, 1600, window),
+        // AGREED LIMIT (owner, 2026-11-28): 2,400 × 1,600 pixels — a PNG written by a command (EXPORT, SAVEAS to .png), which takes no
+        // size; said in the answer — why: item 26 rule 4, "Defaults - agreed" (classified in item 76; it was not said) — arbitrary by
+        // agreement (AutoCAD's PNGOUT takes the size of the drawing window, which a command run without one does not have).
+        Some(Format::Png) => {
+            cadcraft_geom::limits::hit("io.png-size", || {
+                "the PNG was written at 2,400 × 1,600 pixels, the size a command writes; the MCP's `render` tool and its `save` tool with a .png path take a width and height".to_string()
+            });
+            png_framed(d, &Space::Model, 2400, 1600, window)
+        }
         Some(Format::Pdf) => pdf::pdf(d, &Space::Model, &PdfOptions { compress: true, window, ..PdfOptions::default() }),
         _ => Err(IoError::Unsupported(ext(name))),
     }

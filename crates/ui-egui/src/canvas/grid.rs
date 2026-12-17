@@ -18,6 +18,7 @@ fn grid_index_ranges(wb: &Bounds2, minor: f64) -> Option<((i64, i64), (i64, i64)
     let range = |lo: f64, hi: f64| {
         let a = (lo / minor).floor() as i64;
         let b = (hi / minor).ceil() as i64;
+        // AGREED LIMIT (owner, 2026-11-28): 2,000 grid lines a side — a denser grid is not drawn (AutoCAD does the same and says 'Grid too dense to display') — why: item 26 rule 8 (the desktop app) (classified in item 76) — arbitrary by agreement.
         b.checked_sub(a).filter(|n| *n < 2000).map(|_| (a, b))
     };
     Some((range(wb.min.x, wb.max.x)?, range(wb.min.y, wb.max.y)?))

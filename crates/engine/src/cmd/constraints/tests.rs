@@ -168,7 +168,9 @@ fn bars_settings_and_autoconstrain_json() {
     assert_eq!(r["exceptions"][0], a);
     s.execute("dcdisplay.showall", &json!({})).unwrap();
     assert!(s.execute("constraintbar", &json!({ "mode": "bogus", "handles": [a] })).is_err());
-    let r = s.execute("constraintsettings", &json!({ "angleTolerance": 2.5, "autoTypes": ["Horizontal", "nope"], "infer": true })).unwrap();
+    let e = s.execute("constraintsettings", &json!({ "autoTypes": ["Horizontal", "nope"] })).unwrap_err().to_string();
+    assert!(e.contains("nope"), "an unknown type is refused by name: {e}");
+    let r = s.execute("constraintsettings", &json!({ "angleTolerance": 2.5, "autoTypes": ["Horizontal"], "infer": true })).unwrap();
     assert_eq!(r["angleTolerance"], 2.5);
     assert_eq!(r["autoTypes"], json!(["Horizontal"]));
     let b = line(&mut s, [0.0, 5.0], [0.01, 9.0]);

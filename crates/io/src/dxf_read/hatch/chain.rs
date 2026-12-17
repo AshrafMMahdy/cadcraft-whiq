@@ -46,9 +46,16 @@ const MEET_SHARE: f64 = 1e-6;
 /// twice, so it fills each loop as a loop of its own.
 pub(super) fn chain(points: &[PolyVertex], edges: &[Range<usize>]) -> Vec<PolyVertex> {
     let mut out = Vec::with_capacity(points.len().saturating_add(edges.len()));
-    let chained = Frame::of(points)
-        .filter(|frame| !runs_on(points, edges, frame.tol))
-        .and_then(|frame| runs(&frame, points, edges, CHECKS_PER_END).map(|runs| (frame, runs)));
+    let chained = Frame::of(points).filter(|frame| !runs_on(points, edges, frame.tol)).and_then(|frame| {
+        let r = runs(&frame, points, edges, CHECKS_PER_END);
+        if r.is_none() {
+            // (item 76: a loop joined in file order because its lookups passed their budget is said)
+            cadcraft_geom::limits::hit("hatch-chain", || {
+                format!("a hatch boundary loop whose edges are not in order was joined in file order: chaining it passed {CHECKS_PER_END} end lookups an end (a bound against crafted files)")
+            });
+        }
+        r.map(|runs| (frame, runs))
+    });
     let Some((frame, (order, run_ends))) = chained else {
         for edge in edges {
             append(&mut out, edge_points(points, edge), false);
@@ -105,6 +112,9 @@ fn runs_on(points: &[PolyVertex], edges: &[Range<usize>], tol: f64) -> bool {
     })
 }
 
+// AGREED LIMIT (owner, 2026-11-28): 32 end lookups for each end of a hatch boundary loop being chained — past them the loop is joined in
+// file order, said — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — necessary against a crafted
+// loop that makes the chaining grow as a square.
 /// Ends the lookups may visit, per end of the loop. A lookup visits, in up to nine cells, the
 /// ends after each cell's first unused one and before the best match so far; in a drawing that
 /// is a few. A crafted loop can keep many unused ends just past the tolerance of a point it

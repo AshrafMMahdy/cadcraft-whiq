@@ -18,6 +18,11 @@ pub const MAX_PLOTTER_NAME: usize = 100;
 /// Largest paper side (mm), as for page setups.
 pub const MAX_PAPER_MM: f64 = 5080.0;
 
+// AGREED LIMIT (owner, 2026-11-28): 260 characters — a plot style table's file name (page setup and the PDF option refuse a longer one
+// in words) — why: item 26 rule 6, "Necessary limits - agreed" (classified in item 76) — necessary because it is a Windows file name,
+// whose path is at most 260 characters (MAX_PATH).
+pub const MAX_STYLE_TABLE_NAME: usize = 260;
+
 const FILE_MARKER: &str = "cadcraftPlotter";
 const FILE_VERSION: u64 = 1;
 
@@ -78,18 +83,34 @@ impl Default for DevicePaper {
 
 impl DevicePaper {
     /// The paper with hostile values fixed: finite sizes within 1..=[`MAX_PAPER_MM`] mm
-    /// (portrait), margins 0..=1000 mm that leave a printable area (else none), a name of at
+    /// (portrait), margins within the printable area that leave a printable area (else none), a name of at
     /// most [`MAX_PLOTTER_NAME`] characters.
     pub fn sanitized(mut self) -> DevicePaper {
-        let side = |v: f64| if v.is_finite() { v.clamp(1.0, MAX_PAPER_MM) } else { 1.0 };
+        let side = |v: f64| {
+            let to = if v.is_finite() { v.clamp(1.0, MAX_PAPER_MM) } else { 1.0 };
+            if to != v {
+                // (item 76: said — it was set right without a word)
+                cadcraft_geom::limits::hit("plotter.paper-side", || {
+                    let shown = if v.abs() >= 1e9 { format!("{v:e}") } else { format!("{v}") };
+                    format!("a plotter paper side of {shown} mm was read as {to} mm (a sheet side is 1 to {MAX_PAPER_MM} mm)")
+                });
+            }
+            to
+        };
         let (w, h) = (side(self.width), side(self.height));
         self.width = w.min(h);
         self.height = w.max(h);
+        // (item 76: a margin is bounded by the paper — the printable area below — not by an unmarked 1,000 mm; a margin set right is
+        // said)
         for m in &mut self.margins {
-            *m = if m.is_finite() { m.clamp(0.0, 1000.0) } else { 0.0 };
+            if !(m.is_finite() && *m >= 0.0) {
+                cadcraft_geom::limits::hit("plotter.margins", || "a plotter paper's margin that was not a number of 0 or more was read as 0".to_string());
+                *m = 0.0;
+            }
         }
         let [l, b, r, t] = self.margins;
         if l + r >= self.width || b + t >= self.height {
+            cadcraft_geom::limits::hit("plotter.margins-area", || "a plotter paper's margins left no printable area; they were read as 0".to_string());
             self.margins = [0.0; 4];
         }
         self.name = clean_name(&self.name);
@@ -145,8 +166,14 @@ impl PlotterConfig {
     /// default paper the device has (the first one when it names none of them).
     pub fn sanitized(mut self) -> PlotterConfig {
         self.name = clean_name(&self.name);
-        self.description = self.description.chars().filter(|c| !c.is_control() || *c == '\n').take(1000).collect();
-        self.resolution = self.resolution.clamp(50, 2400);
+        // (item 76: the whole description — it was cut to 1,000 characters; a resolution outside 50 to 2,400 dpi is said)
+        self.description = self.description.chars().filter(|c| !c.is_control() || *c == '\n').collect();
+        let dpi = self.resolution.clamp(50, 2400);
+        if dpi != self.resolution {
+            let was = self.resolution;
+            cadcraft_geom::limits::hit("plotter.dpi", || format!("a plotter's resolution of {was} dpi was read as {dpi} dpi (50 to 2,400)"));
+        }
+        self.resolution = dpi;
         let mut papers: Vec<DevicePaper> = Vec::new();
         for p in std::mem::take(&mut self.papers).into_iter().take(MAX_DEVICE_PAPERS) {
             let p = p.sanitized();
@@ -240,7 +267,8 @@ mod tests {
         assert_eq!(back.default_paper, "A3 borderless");
         assert_eq!(back.papers[1].width, 1.0);
         assert_eq!(back.papers[1].height, MAX_PAPER_MM);
-        assert_eq!(back.papers[1].margins, [0.0, 1000.0, 0.0, 5.0], "hostile margins clamped");
+        // (item 76: a margin is bounded by the paper, not an unmarked 1,000 mm — 9e9 leaves no printable area, so all are read as 0, said)
+        assert_eq!(back.papers[1].margins, [0.0; 4], "hostile margins dropped");
         let wide = DevicePaper { margins: [150.0, 0.0, 100.0, 0.0], ..DevicePaper::default() }.sanitized();
         assert_eq!(wide.margins, [0.0; 4], "margins wider than the paper are dropped");
         assert!(back.paper("a3 BORDERLESS").is_some());

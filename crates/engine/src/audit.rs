@@ -39,20 +39,17 @@ pub struct Report {
     pub fixed: bool,
 }
 
-/// The most issue lines a report message lists; the rest are counted.
-const MAX_LINES: usize = 100;
-
 impl Report {
     pub fn errors(&self) -> usize {
         self.issues.len()
     }
 
-    /// The command-line text: one line per issue (up to [`MAX_LINES`]), then the totals.
+    /// The command-line text: one line per issue, as AutoCAD's AUDIT lists them (item 76: it listed 100 and counted the rest), then the
+    /// totals.
     pub fn message(&self) -> String {
         let mut lines: Vec<String> = self
             .issues
             .iter()
-            .take(MAX_LINES)
             .map(|i| {
                 let what = match &i.handle {
                     Some(h) => format!("{}: object {h}: {}", i.location, i.message),
@@ -61,9 +58,6 @@ impl Report {
                 if self.fixed { format!("{what} ({})", i.fix) } else { what }
             })
             .collect();
-        if self.issues.len() > MAX_LINES {
-            lines.push(format!("… and {} more", self.issues.len() - MAX_LINES));
-        }
         let n = self.errors();
         let fixed = if self.fixed { n } else { 0 };
         lines.push(format!("Audit: {n} error{} found, {fixed} fixed.", if n == 1 { "" } else { "s" }));

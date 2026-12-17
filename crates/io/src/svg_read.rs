@@ -24,6 +24,11 @@ use quick_xml::events::{BytesStart, Event};
 
 use crate::{IoError, Result};
 
+// AGREED LIMIT (owner, 2026-11-28): an SVG import reads an SVGZ of at most 64 MiB decompressed, 500,000 shape elements, 100,000 segments
+// a path, 100,001 points a polyline or curve, groups 64 deep, 10,000 chords an elliptical arc and 8,000,000 vertices in all — past any of
+// them the import is refused naming the number (an arc is drawn with 10,000 chords, said) — why: item 26 rule 5, "Timers, memory, and
+// safety - agreed" (classified in item 76) — necessary because a compact SVG can
+// expand into geometry without end (CWE-400) and the groups recurse. (The 256 layers are marked where they are made.)
 /// A decompressed SVGZ payload larger than this is refused (decompression bomb guard).
 const MAX_DECOMPRESSED: usize = 64 << 20;
 /// Shape elements per file (rect, circle, path, …; each counted once).
@@ -32,8 +37,6 @@ const MAX_ELEMENTS: usize = 500_000;
 const MAX_PATH_SEGMENTS: usize = 100_000;
 /// Vertices in one polyline, and control points in one spline.
 const MAX_CURVE_POINTS: usize = 100_001;
-/// Layers created from Inkscape layer groups.
-const MAX_LAYERS: usize = 256;
 /// Nested `<g>`/`<svg>` transforms.
 const MAX_TRANSFORM_DEPTH: usize = 64;
 /// Flattened chords per elliptical arc under a non-uniform transform.
@@ -102,7 +105,14 @@ fn gunzip(bytes: &[u8]) -> Result<Vec<u8>> {
         pos = pos.saturating_add(2); // FHCRC
     }
     let end = bytes.len().checked_sub(8).filter(|e| *e >= pos).ok_or_else(damaged)?;
-    miniz_oxide::inflate::decompress_to_vec_with_limit(&bytes[pos..end], MAX_DECOMPRESSED).map_err(|_| damaged())
+    // (item 76: past the bound it is said as such — it was called a damaged stream)
+    miniz_oxide::inflate::decompress_to_vec_with_limit(&bytes[pos..end], MAX_DECOMPRESSED).map_err(|e| {
+        if e.status == miniz_oxide::inflate::TINFLStatus::HasMoreOutput {
+            IoError::Format(format!("this SVGZ file decompresses to more than {} MiB, the most an import reads", MAX_DECOMPRESSED >> 20))
+        } else {
+            damaged()
+        }
+    })
 }
 
 /// Skip a NUL-terminated field; `None` when the terminator is missing.
@@ -311,7 +321,12 @@ impl Parser {
     fn set_layer(&mut self, raw: &str) {
         let name = sanitize_layer(raw);
         if !self.layers.contains(&name) {
-            if self.layers.len() >= MAX_LAYERS {
+            // AGREED LIMIT (owner, 2026-11-28): 256 layers made from an SVG's layer groups — a later group's shapes go on the layer in use
+            // before it, said — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76 review) — necessary
+            // because every shape added looks its layer up among all of them: 200,000 empty layer groups in a 655 KB SVGZ made an
+            // import of 60,000 shapes take 80 s.
+            if self.layers.len() >= 256 {
+                cadcraft_geom::limits::hit("svg.layers", || "an SVG's layer groups past 256 were not made layers: their shapes are on the layer in use before them".to_string());
                 return;
             }
             let color = Color::Index(self.layer_color);
@@ -339,7 +354,7 @@ impl Parser {
     fn add(&mut self, kind: EntityKind) -> Result<()> {
         self.elements += 1;
         if self.elements > MAX_ELEMENTS {
-            return Err(IoError::Format(format!("SVG: more than {MAX_ELEMENTS} elements")));
+            return Err(IoError::Format(format!("SVG: more than {} elements, the most an import reads", cadcraft_geom::limits::thousands(MAX_ELEMENTS))));
         }
         // Charge the vertices this entity retains against the shared document budget, so repeated
         // flattened arcs/curves cannot amplify a compact path into unbounded geometry (CWE-400).
@@ -348,7 +363,10 @@ impl Parser {
             EntityKind::Spline(s) => s.control.len(),
             _ => 1,
         };
-        self.verts_left = self.verts_left.checked_sub(verts).ok_or_else(|| IoError::Format("SVG: too much generated geometry".into()))?;
+        self.verts_left = self
+            .verts_left
+            .checked_sub(verts)
+            .ok_or_else(|| IoError::Format(format!("SVG: the file makes more than {} vertices in all, the most an import makes", cadcraft_geom::limits::thousands(MAX_TOTAL_VERTS))))?;
         let common = Common { layer: self.layer.clone(), ..Common::default() };
         self.drawing.add(&Space::Model, common, kind).map(|_| ()).map_err(parse_err)
     }
@@ -437,9 +455,10 @@ impl Parser {
             return Ok(());
         };
         let nums: Vec<f64> = Numbers::new(&raw).collect();
-        let mut pts: Vec<Vec2> = nums.as_chunks::<2>().0.iter().map(|[x, y]| self.map(Vec2::new(*x, *y))).collect();
+        let pts: Vec<Vec2> = nums.as_chunks::<2>().0.iter().map(|[x, y]| self.map(Vec2::new(*x, *y))).collect();
         if pts.len() > MAX_CURVE_POINTS {
-            pts.truncate(MAX_CURVE_POINTS);
+            // (item 76: refused as a path's points are — it was cut without a word)
+            return Err(IoError::Format(format!("SVG: a polyline or polygon has {} points, more than the {} an import reads", cadcraft_geom::limits::thousands(pts.len()), cadcraft_geom::limits::thousands(MAX_CURVE_POINTS))));
         }
         self.add_polyline(&pts, closed)
     }
@@ -504,7 +523,7 @@ impl Parser {
                     ctrl.push(cur);
                     cur_user = *p;
                     if ctrl.len() > MAX_CURVE_POINTS {
-                        return Err(IoError::Format("SVG: one path has too many curve points".into()));
+                        return Err(IoError::Format(format!("SVG: one path has more than {} curve points, the most an import reads", cadcraft_geom::limits::thousands(MAX_CURVE_POINTS))));
                     }
                 }
                 Seg::Arc { rx, ry, rot, large, sweep, end } => {
@@ -539,7 +558,7 @@ impl Parser {
                 }
             }
             if run.len() > MAX_CURVE_POINTS {
-                return Err(IoError::Format("SVG: one path has too many vertices".into()));
+                return Err(IoError::Format(format!("SVG: one path has more than {} vertices, the most an import reads", cadcraft_geom::limits::thousands(MAX_CURVE_POINTS))));
             }
         }
         self.flush_run(&mut run, sp.closed)?;
@@ -673,8 +692,12 @@ fn parse_transform(s: &str) -> Option<Mat3> {
 }
 
 fn sanitize_layer(raw: &str) -> String {
-    let cleaned: String =
-        raw.trim().chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '$') { c } else { '_' }).take(128).collect();
+    // (item 76: AutoCAD's 255 characters a layer name, said when a group's name is longer — it was cut to 128 without a word)
+    let all: Vec<char> = raw.trim().chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '$') { c } else { '_' }).collect();
+    if all.len() > 255 {
+        cadcraft_geom::limits::hit("svg.layer-name", || "an SVG layer group's name longer than 255 characters (AutoCAD's most) was cut to 255".to_string());
+    }
+    let cleaned: String = all.into_iter().take(255).collect();
     let cleaned = cleaned.trim_matches('_').to_string();
     if cleaned.is_empty() { "SVG".into() } else { cleaned }
 }
@@ -951,11 +974,8 @@ fn parse_path(d: &str) -> Result<Vec<Subpath>> {
             _ => return Err(IoError::Format("SVG: unsupported path command".into())),
         }
         segments += 1;
-        if segments > MAX_PATH_SEGMENTS {
-            return Err(IoError::Format("SVG: path has too many segments".into()));
-        }
-        if segs.len() > MAX_CURVE_POINTS {
-            return Err(IoError::Format("SVG: path has too many segments".into()));
+        if segments > MAX_PATH_SEGMENTS || segs.len() > MAX_CURVE_POINTS {
+            return Err(IoError::Format(format!("SVG: a path has more than {} segments, the most an import reads", cadcraft_geom::limits::thousands(MAX_PATH_SEGMENTS))));
         }
     }
     if !segs.is_empty() {
@@ -1012,7 +1032,13 @@ fn flatten_arc(m: &Mat3, p0: Vec2, p1: Vec2, (rx, ry): (f64, f64), rot_deg: f64,
     let tol = 0.05_f64;
     let steps = if rmax > tol {
         let step = 2.0 * (1.0 - (tol / rmax).min(1.0)).acos().max(1e-6);
-        ((delta.abs() / step).ceil() as usize).clamp(8, MAX_ARC_CHORDS)
+        {
+            let n = (delta.abs() / step).ceil() as usize;
+            if n > MAX_ARC_CHORDS {
+                cadcraft_geom::limits::hit("svg.arc-chords", || format!("an SVG elliptical arc was drawn with {} chords, the most an import makes of one", cadcraft_geom::limits::thousands(MAX_ARC_CHORDS)));
+            }
+            n.clamp(8, MAX_ARC_CHORDS)
+        }
     } else {
         8
     };

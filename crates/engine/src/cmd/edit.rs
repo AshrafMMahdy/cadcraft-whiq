@@ -16,12 +16,12 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("u", "Undo", run_u).menu(&["Edit", "Undo"]).key("Cmd+Z").params("{}").noundo(),
         CommandSpec::new("undo", "Undo", run_undo)
             .params(
-                "{count?: n} | {mode: mark|begin|end} | {mode: back, confirm?: bool (no mark: undo everything; default true)} | {mode: auto, on: bool} | {mode: control, control: all|none|one|combine|layer, on?: bool (combine/layer)}",
+                "{count?: n (1 or more; past what is held undoes everything)} | {mode: mark|begin|end} | {mode: back, confirm?: bool (no mark: undo everything; default true)} | {mode: auto, on: bool} | {mode: control, control: all|none|one|combine|layer, on?: bool (combine/layer)}",
             )
             .noundo()
             .interactive(|_| Ok(Box::new(UndoM::default()))),
-        CommandSpec::new("redo", "Redo", run_redo).menu(&["Edit", "Redo"]).key("Cmd+Shift+Z").params("{count?: n}").noundo(),
-        CommandSpec::new("mredo", "Redo", run_mredo).params("{count?: n} | {all: true}").noundo().interactive(|_| Ok(Box::new(MredoM))),
+        CommandSpec::new("redo", "Redo", run_redo).menu(&["Edit", "Redo"]).key("Cmd+Shift+Z").params("{count?: n (1 or more)}").noundo(),
+        CommandSpec::new("mredo", "Redo", run_mredo).params("{count?: n (1 or more)} | {all: true}").noundo().interactive(|_| Ok(Box::new(MredoM))),
         CommandSpec::new("cutclip", "Cut", run_cut)
             .menu(&["Edit", "Cut"])
             .key("Cmd+X")
@@ -138,7 +138,9 @@ fn run_undo(s: &mut Session, p: &Value) -> Result<Value> {
             if control == Control::None {
                 return Err(undo_off());
             }
-            let n = p.get("count").and_then(Value::as_u64).unwrap_or(1).clamp(1, 1000);
+            // (item 76: any count, as AutoCAD's — the steps there are undone and the loop stops at the first missing; it was held to
+            // 1–1,000 without a word, and 0 was read as 1)
+            let n = undo_count(p, "undo")?;
             // Undoing inside a BEgin group ends it: the whole group is undone as one step.
             s.state_mut()?.end_undo_group();
             let mut labels = Vec::new();
@@ -394,7 +396,15 @@ fn redo_steps(s: &mut Session, n: u64) -> Result<Value> {
 }
 
 fn run_redo(s: &mut Session, p: &Value) -> Result<Value> {
-    redo_steps(s, p.get("count").and_then(Value::as_u64).unwrap_or(1).clamp(1, 1000))
+    redo_steps(s, undo_count(p, "redo")?)
+}
+
+/// `count`: a whole number of 1 or more (1 when absent), refused in words otherwise.
+fn undo_count(p: &Value, cmd: &str) -> Result<u64> {
+    match p.get("count").filter(|v| !v.is_null()) {
+        None => Ok(1),
+        Some(v) => super::whole_number(v).filter(|n| *n >= 1).ok_or_else(|| bad(cmd, format!("`count` is a whole number of 1 or more ({v} was sent)"))),
+    }
 }
 
 /// MREDO: `{count}` steps, or `{all: true}` every undone step.
@@ -403,7 +413,7 @@ fn run_mredo(s: &mut Session, p: &Value) -> Result<Value> {
         let n = s.state()?.redo.len() as u64;
         return redo_steps(s, n.max(1));
     }
-    run_redo(s, p)
+    redo_steps(s, undo_count(p, "mredo")?)
 }
 
 /// MREDO at the command line: a number of actions, All or Last.
@@ -663,7 +673,7 @@ impl Interactive for PasteM {
         let m = Mat3::translate(c - s.clipboard_base);
         s.clipboard
             .iter()
-            .take(500)
+            .take(crate::DRAG_PREVIEW)
             .map(|e| {
                 let mut k = e.kind.clone();
                 k.transform(&m);

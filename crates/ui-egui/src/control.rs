@@ -112,6 +112,7 @@ pub(crate) fn begin_frame(ctx: &egui::Context) {
 }
 
 /// Observe a real response. This never assigns focus or changes input routing.
+// AGREED LIMIT (owner, 2026-11-28): the control channel lists 2,048 widgets, labels of 512 characters and 20 history lines (a testing channel) — why: item 26 rule 8 (the desktop app) (classified in item 76) — arbitrary by agreement.
 pub(crate) fn record_widget(ui: &egui::Ui, response: &egui::Response, label: &str, role: &'static str, selected: Option<bool>) {
     if !response.rect.is_finite() || !response.rect.is_positive() {
         return;
@@ -303,9 +304,9 @@ pub fn handle(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -> Ou
         }
         "cmdline.input" => {
             let text = s("text").unwrap_or("");
-            let before = app.session.log.len();
+            app.session.capture_start();
             let error = app.cmdline(text);
-            let out: Vec<String> = app.session.log.iter().skip(before).cloned().collect();
+            let out: Vec<String> = app.session.capture_end();
             let mut st = cmdline_state(app);
             if let Some(o) = st.as_object_mut() {
                 o.insert("output".into(), json!(out));
@@ -316,16 +317,14 @@ pub fn handle(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -> Ou
             ok(st)
         }
         "cmdline.script" => {
-            let before = app.session.log.len();
-            let r = app.session.script(s("text").unwrap_or("")).map_err(|e| e.to_string());
-            let out: Vec<String> = app.session.log.iter().skip(before).cloned().collect();
+            let (r, out) = app.session.captured(|ses| ses.script(s("text").unwrap_or("")).map_err(|e| e.to_string()));
             match r {
                 Ok(()) => ok(json!({"output": out, "state": cmdline_state(app)})),
                 Err(e) => err(e),
             }
         }
         "cmdline.key" => {
-            let before = app.session.log.len();
+            app.session.capture_start();
             let error = match s("key").unwrap_or("enter").to_ascii_lowercase().as_str() {
                 "escape" | "esc" => {
                     app.session.cancel();
@@ -337,7 +336,7 @@ pub fn handle(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -> Ou
             if let Some(e) = &error {
                 app.session.echo(e.clone());
             }
-            let out: Vec<String> = app.session.log.iter().skip(before).cloned().collect();
+            let out: Vec<String> = app.session.capture_end();
             let mut st = cmdline_state(app);
             if let Some(o) = st.as_object_mut() {
                 o.insert("output".into(), json!(out));

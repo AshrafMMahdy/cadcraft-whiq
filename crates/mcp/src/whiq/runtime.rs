@@ -1217,8 +1217,8 @@ fn worker_loop(shared: &Shared, rx: mpsc::Receiver<Work>) {
                     a["continue_from"] = json!(from);
                 }
                 let warnings = a.as_object_mut().and_then(|o| o.remove("__warnings"));
-                // (item 26 rule 5: what an earlier piece of work hit is not this call's)
-                let _ = cadcraft_geom::limits::take();
+                // (item 76: the calls run one after another on this thread and each takes its own bounds when it ends; what is left
+                // here was hit by the background checkpoint's save, and is said with this call rather than lost)
                 // (item 29.9, S9) what the call does to the open drawings, from them before and after it
                 let marks = engine.marks();
                 let active = engine.active_handle();

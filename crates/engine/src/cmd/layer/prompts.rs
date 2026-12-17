@@ -144,7 +144,7 @@ fn matching(s: &mut Session, list: &str) -> Vec<String> {
     let Ok(d) = s.doc() else { return Vec::new() };
     let mut out: Vec<String> = Vec::new();
     let mut missing = Vec::new();
-    for pat in list.split(',').map(str::trim).filter(|p| !p.is_empty()).take(1000) {
+    for pat in list.split(',').map(str::trim).filter(|p| !p.is_empty()) {
         let before = out.len();
         for l in &d.layers {
             if wildcard(pat, &l.name) && !out.iter().any(|n| n.eq_ignore_ascii_case(&l.name)) {
@@ -290,7 +290,7 @@ impl LayerM {
                 Ok(Step::Continue)
             }
             Stage::New => {
-                for n in text.as_deref().unwrap_or("").split(',').map(str::trim).filter(|n| !n.is_empty()).take(1000) {
+                for n in text.as_deref().unwrap_or("").split(',').map(str::trim).filter(|n| !n.is_empty()) {
                     if let Err(e) = call(s, "layer.new", &json!({ "name": n })) {
                         s.echo(message(&e));
                     }

@@ -12,11 +12,11 @@ pub(super) fn wcmatch(a: &[Value]) -> R {
     // must not explore exponentially many placements unchecked (CWE-400). Charge every glob step
     // against a shared budget and fail the call if it is exhausted.
     let mut budget: u64 = WCMATCH_BUDGET;
-    for p in split_patterns(&pat, &mut budget).map_err(|()| LispError::new("wcmatch: pattern too complex"))? {
+    for p in split_patterns(&pat, &mut budget).map_err(|()| LispError::new("wcmatch: pattern too complex (more than 200,000,000 matching steps or 256 nested levels)"))? {
         match match_pattern(&text, &p, &mut budget) {
             Ok(true) => return Ok(Value::bool(true)),
             Ok(false) => {}
-            Err(()) => return Err(LispError::new("wcmatch: pattern too complex")),
+            Err(()) => return Err(LispError::new("wcmatch: pattern too complex (more than 200,000,000 matching steps or 256 nested levels)")),
         }
     }
     Ok(Value::bool(false))
@@ -166,6 +166,8 @@ fn glob_inner(
         return Err(());
     }
     *budget -= 1;
+    // AGREED LIMIT (owner, 2026-11-28): 256 nested levels of a wcmatch pattern, refused in words with the step budget (E45) — why: item 26
+    // rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — necessary because the matcher recurses.
     if depth > 256 {
         return Err(());
     }

@@ -306,7 +306,7 @@ fn wait(ctx: &mut Ctx<'_>, kind: GetKind, message: String, base: Option<[f64; 3]
     if !printed.is_empty() {
         for l in printed.split('\n').filter(|l| !l.is_empty()) {
             ctx.s.echo(l.to_string());
-            ctx.env.printed_at = Some(ctx.s.log.len());
+            ctx.env.printed_at = Some(ctx.s.log_mark());
         }
     }
     Ok(Flow::Wait(Need::Get(GetRequest { kind, message, base, initget, first: None })))

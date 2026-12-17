@@ -37,9 +37,7 @@ pub(crate) fn set_text(s: &mut Session, h: Handle, text: &str) -> Result<()> {
 pub(super) fn run_textedit(s: &mut Session, p: &Value) -> Result<Value> {
     let h = targets(s, p)?.first().copied().ok_or_else(|| bad("textedit", "`handle` is required"))?;
     let text = str_param(p, "text").ok_or_else(|| bad("textedit", "`text` is required"))?;
-    if text.len() > 1_000_000 {
-        return Err(bad("textedit", "text is too long"));
-    }
+    // (item 76: a text of any length — past 1,000,000 bytes it was refused without the number)
     set_text(s, h, text)?;
     Ok(json!({ "handle": h.hex() }))
 }

@@ -1050,7 +1050,7 @@ fn paint_canvas(frame: CanvasPaint<'_>) {
         && let Ok(st) = app.session.state()
     {
         let gs = app.session.settings.gripsize as f32;
-        for h in sel.iter().take(200) {
+        for h in &sel { // (item 76: GRIPOBJLIMIT governs, as in AutoCAD — a second cap of 200 hid grips it allowed)
             if let Some(e) = st.doc.entity(*h) {
                 let grips = e.kind.grips();
                 let count = grips.len();

@@ -475,8 +475,25 @@ impl Values<'_> {
                             Some(a) => self.eval(a)?,
                             None => 0.0,
                         };
-                        let k = 10f64.powi(n.round().clamp(-8.0, 8.0) as i32);
-                        finite((x * k).round() / k)
+                        // (item 76: any number of digits, as Excel's ROUND, which drops a fraction of the digit count — past 15 a
+                        // double has no more to round, and past -308 everything rounds to 0; they were held to ±8 without a word.
+                        // A value already whole at that scale (2^52 and up) is returned as it is.)
+                        let n = n.trunc();
+                        if !x.is_finite() || n > 15.0 {
+                            Ok(x)
+                        } else if n < -308.0 {
+                            Ok(0.0)
+                        } else {
+                            let k = 10f64.powi(n as i32);
+                            let y = x * k;
+                            if k == 0.0 {
+                                Ok(0.0)
+                            } else if !y.is_finite() || y.abs() >= 4_503_599_627_370_496.0 {
+                                Ok(x)
+                            } else {
+                                finite(y.round() / k)
+                            }
+                        }
                     }
                 }
             }
@@ -769,5 +786,19 @@ mod tests {
         assert_eq!(shift_refs("=Sum(C1:A1)", Shift::DeleteCol(0)), "=Sum(A1:B1)");
         assert_eq!(shift_refs("=Sum(A5:A2)", Shift::InsertRow(2)), "=Sum(A2:A6)");
         assert_eq!(shift_refs("=Sum(A5:A2)", Shift::InsertRow(9)), "=Sum(A5:A2)");
+    }
+
+    #[test]
+    fn round_takes_any_digit_count() {
+        let t = super::super::make_table(&cadcraft_doc::TableStyle::default(), cadcraft_geom::Vec2::ZERO, 1, 1, None, None, None, None, &[]);
+        let v = Values { t: &t, rows: 0, cols: 0, done: HashMap::new() };
+        let round = |f: &str| v.eval(&parse(f).unwrap()).unwrap();
+        assert_eq!(round("=Round(2.567, 2)"), 2.57);
+        assert_eq!(round("=Round(2.567, 2.9)"), 2.57, "a fraction of the digit count is dropped, as Excel");
+        assert_eq!(round("=Round(1234, -2)"), 1200.0);
+        assert_eq!(round("=Round(1234, -400)"), 0.0);
+        assert_eq!(round("=Round(0.1, 30)"), 0.1);
+        assert_eq!(round("=Round(1e300, 10)"), 1e300, "already whole at that scale");
+        assert_eq!(round("=Round(123456789.123456789, 12)"), 123456789.123456789);
     }
 }

@@ -105,7 +105,9 @@ pub fn dashed(p: &LwPolyline, tol: f64, lt: &Linetype, scale: f64, min_pattern: 
                 }
             }
             centres.push(pts.iter().map(|x| x.p).collect());
+// AGREED LIMIT (owner, 2026-11-28): 6,000,000 triangles of one wide dashed polyline — past it the rest is not drawn, said — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — necessary against a damaged file and runaway work.
             if tris.len() > 6_000_000 {
+                cadcraft_geom::limits::hit("render.wide-tris", || "a wide dashed polyline past 6,000,000 triangles was drawn in part (a bound against runaway work)".to_string());
                 return (tris, ticks, centres);
             }
         }

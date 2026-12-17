@@ -14,7 +14,7 @@ use cadcraft_geom::{Line, Vec2};
 use serde_json::{Value, json};
 
 use super::machines::{SelOutcome, SelectPhase};
-use super::{CommandSpec, bad, bool_or, f64_or, point_value, str_param, targets};
+use super::{CommandSpec, bad, bool_or, point_value, str_param, targets};
 
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 
@@ -56,7 +56,7 @@ pub fn specs() -> Vec<CommandSpec> {
         gc!("gcfix", "Fix", K::Fix, "Fix"),
         CommandSpec::new("autoconstrain", "AutoConstrain", run_autoconstrain)
             .menu(&["Tools", "Parametric", "AutoConstrain"])
-            .params("{handles?, tolerance?, angleTolerance? (degrees), types?: [names]}")
+            .params("{handles? (at most 200), tolerance? (0 or more), angleTolerance? (0 to 45 degrees), types?: [names]}")
             .interactive(|_| Ok(Box::new(SelM::new(SelOp::Auto)))),
         CommandSpec::new("constraintbar", "Constraint Bars", run_constraintbar)
             .menu(&["Tools", "Parametric", "Constraint Bars", "Select Objects"])
@@ -98,7 +98,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("constraintsettings", "Constraint Settings", run_constraintsettings)
             .menu(&["Tools", "Parametric", "Constraint Settings"])
             .alias(&["csettings"])
-            .params("{infer?, distanceTolerance?, angleTolerance?, autoTypes?: [names], barsVisible?, barTransparency?, dimsVisible?}"),
+            .params("{infer?, distanceTolerance? (0 or more), angleTolerance? (0 to 45 degrees), autoTypes?: [names], barsVisible?, barTransparency? (0 to 90), dimsVisible?}"),
         CommandSpec::new("constraintinfer", "Infer Constraints", run_constraintinfer)
             .params("{value?: 0|1} sets CONSTRAINTINFER (no value: reports it)")
             .interactive(|_| Ok(Box::new(InferM))),
@@ -161,7 +161,7 @@ fn char_points(kind: &EntityKind) -> Vec<(Sub, Vec2)> {
         }
         EntityKind::Circle(c) => vec![(Sub::Center, c.center.xy())],
         EntityKind::Point(p) => vec![(Sub::Whole, p.p.xy())],
-        EntityKind::LwPolyline(p) => p.vertices.iter().take(100_000).enumerate().map(|(i, v)| (Sub::Vertex(i as u32), v.p)).collect(),
+        EntityKind::LwPolyline(p) => p.vertices.iter().enumerate().map(|(i, v)| (Sub::Vertex(i as u32), v.p)).collect(), // (item 76: every vertex — it was 100,000)
         _ => Vec::new(),
     }
 }
@@ -181,7 +181,7 @@ fn line_parts(kind: &EntityKind) -> Vec<(Sub, Vec2, Vec2)> {
     match kind {
         EntityKind::Line(l) => vec![(Sub::Whole, l.a.xy(), l.b.xy())],
         EntityKind::LwPolyline(p) => {
-            let n = p.vertices.len().min(100_000);
+            let n = p.vertices.len(); // (item 76: every segment — it was 100,000)
             let segs = if p.closed && n > 2 { n } else { n.saturating_sub(1) };
             (0..segs).filter_map(|i| Some((Sub::Segment(i as u32), p.vertices.get(i)?.p, p.vertices.get((i + 1) % n)?.p))).collect()
         }
@@ -271,6 +271,13 @@ fn closest_points(d: &Drawing, a: Handle, b: Handle) -> Option<(GeomRef, GeomRef
     let pa: Vec<_> = object_points(d, a, &ea.kind).into_iter().filter(|c| c.0 != Sub::Mid).collect();
     let pb: Vec<_> = object_points(d, b, &eb.kind).into_iter().filter(|c| c.0 != Sub::Mid).collect();
     let mut best: Option<(f64, Sub, Sub)> = None;
+    // AGREED LIMIT (owner, 2026-11-28): the first 1,000 points of each object compared for COINCIDENT with no hint; after an edit,
+    // CONSTRAINTINFER takes 1,000 points of each placed object, 150 neighbours and 200 candidate constraints — the rest are not looked
+    // at, said — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76, with E41) — necessary because the
+    // pairs grow as a square.
+    if pa.len() > 1000 || pb.len() > 1000 {
+        cadcraft_geom::limits::hit("constraints.points", || "COINCIDENT compared the first 1,000 points of each object (pick the points to join to reach the others)".to_string());
+    }
     for (sa, qa) in pa.iter().take(1000) {
         for (sb, qb) in pb.iter().take(1000) {
             let dd = qa.dist(*qb);
@@ -813,12 +820,31 @@ fn run_autoconstrain(s: &mut Session, p: &Value) -> Result<Value> {
     if hs.is_empty() {
         return Err(bad("autoconstrain", "select objects (or pass `handles`)"));
     }
+    // (item 76 review: the agreed 200 objects (E41) are said up front and refused past, the tolerances refused outside their ranges and
+    // an unknown type named — they were cut, clamped or dropped without a word)
+    if hs.len() > cs::auto::MAX_OBJECTS {
+        return Err(bad("autoconstrain", format!("AUTOCONSTRAIN takes at most {} objects at a time ({} were given): constrain them in groups", cs::auto::MAX_OBJECTS, hs.len())));
+    }
     let set = &s.doc()?.parametric.settings;
     let mut o = cs::InferOptions { distance_tolerance: set.distance_tolerance, angle_tolerance: set.angle_tolerance, types: set.auto_types.clone() };
-    o.distance_tolerance = f64_or(p, "tolerance", o.distance_tolerance);
-    o.angle_tolerance = f64_or(p, "angleTolerance", o.angle_tolerance);
+    let num = |key: &str, lo: f64, hi: f64, cur: f64| -> Result<f64> {
+        match p.get(key) {
+            None | Some(Value::Null) => Ok(cur),
+            Some(v) => v.as_f64().filter(|x| x.is_finite() && (lo..=hi).contains(x)).ok_or_else(|| {
+                let top = if hi.is_finite() { format!("{lo} to {hi}") } else { format!("{lo} or more") };
+                bad("autoconstrain", format!("`{key}` takes a number, {top} ({v} was sent); nothing was changed"))
+            }),
+        }
+    };
+    o.distance_tolerance = num("tolerance", 0.0, f64::INFINITY, o.distance_tolerance)?;
+    o.angle_tolerance = num("angleTolerance", 0.0, 45.0, o.angle_tolerance)?;
     if let Some(t) = p.get("types").and_then(Value::as_array) {
-        o.types = t.iter().filter_map(Value::as_str).map(|n| kind_from_name(n).map_or_else(|| n.to_string(), |k| k.name().to_string())).collect();
+        let mut kinds = Vec::new();
+        for n in t {
+            let k = n.as_str().and_then(kind_from_name).ok_or_else(|| bad("autoconstrain", format!("`types` names {n}, which is not a constraint type")))?;
+            kinds.push(k.name().to_string());
+        }
+        o.types = kinds;
     }
     let mut d = s.doc()?.clone();
     let ids = cs::autoconstrain(&mut d, &hs, &o);
@@ -924,7 +950,6 @@ fn set_bars(s: &mut Session, dims: bool, mode: &str, hs: &[Handle]) -> Result<Va
                     exceptions.push(*h);
                 }
             }
-            exceptions.truncate(100_000);
         }
         other => return Err(bad(if dims { "dcdisplay" } else { "constraintbar" }, format!("unknown mode `{other}`"))),
     }
@@ -953,8 +978,21 @@ fn run_constraintsettings(s: &mut Session, p: &Value) -> Result<Value> {
     let cur = s.doc()?.parametric.settings.clone();
     let mut set = cur.clone();
     set.infer = bool_or(p, "infer", set.infer);
-    set.distance_tolerance = f64_or(p, "distanceTolerance", set.distance_tolerance).clamp(0.0, 1e6);
-    set.angle_tolerance = f64_or(p, "angleTolerance", set.angle_tolerance).clamp(0.0, 45.0);
+    // (item 76: a value outside its range is refused in words — they were moved into 0–1,000,000 and 0–45 without a word; the distance
+    // has no top now: AutoCAD sets none)
+    let num = |key: &str, lo: f64, hi: f64, cur: f64| -> Result<f64> {
+        match p.get(key) {
+            None | Some(Value::Null) => Ok(cur),
+            Some(v) => v.as_f64().filter(|x| x.is_finite() && (lo..=hi).contains(x)).ok_or_else(|| {
+                let hi = if hi.is_finite() { format!("{hi}") } else { "any larger number".to_string() };
+                bad("constraintsettings", format!("`{key}` takes a number from {lo} to {hi} ({v} was sent); nothing was changed"))
+            }),
+        }
+    };
+    set.distance_tolerance = num("distanceTolerance", 0.0, f64::INFINITY, set.distance_tolerance)?;
+    // AGREED LIMIT (owner, 2026-11-28): an AUTOCONSTRAIN angle tolerance of 0–45° — refused in words outside — why: item 26 rule 6,
+    // "Necessary limits - agreed" (classified in item 76) — necessary because past 45° a line is nearer perpendicular than parallel.
+    set.angle_tolerance = num("angleTolerance", 0.0, 45.0, set.angle_tolerance)?;
     set.bars_visible = bool_or(p, "barsVisible", set.bars_visible);
     set.dims_visible = bool_or(p, "dimsVisible", set.dims_visible);
     // The checkboxes act like Show All / Hide All: exceptions are relative to the old value and would flip.
@@ -964,11 +1002,23 @@ fn run_constraintsettings(s: &mut Session, p: &Value) -> Result<Value> {
     if set.dims_visible != cur.dims_visible {
         set.dim_exceptions.clear();
     }
-    if let Some(t) = p.get("barTransparency").and_then(Value::as_f64).filter(|v| v.is_finite()) {
-        set.bar_transparency = t.clamp(0.0, 90.0) as u8;
+    if p.get("barTransparency").is_some_and(|v| !v.is_null()) {
+        let t = num("barTransparency", 0.0, 90.0, 0.0)?;
+        if t.fract() != 0.0 {
+            return Err(bad("constraintsettings", format!("`barTransparency` takes a whole number from 0 to 90 ({t} was sent); nothing was changed")));
+        }
+        set.bar_transparency = t as u8;
     }
     if let Some(t) = p.get("autoTypes").and_then(Value::as_array) {
-        set.auto_types = t.iter().filter_map(Value::as_str).filter_map(|n| kind_from_name(n).map(|k| k.name().to_string())).take(32).collect();
+        // (every kind named once — the 32 could not be reached; an unknown name is refused, it was dropped)
+        let mut kinds: Vec<String> = Vec::new();
+        for v in t {
+            let n = v.as_str().and_then(kind_from_name).map(|k| k.name().to_string()).ok_or_else(|| bad("constraintsettings", format!("`autoTypes` names {v}, which is not a constraint type; nothing was changed")))?;
+            if !kinds.contains(&n) {
+                kinds.push(n);
+            }
+        }
+        set.auto_types = kinds;
     }
     if set != cur {
         s.doc_mut()?.parametric.settings = set.clone();
@@ -1044,6 +1094,12 @@ fn run_dof(s: &mut Session, p: &Value) -> Result<Value> {
 
 // ---------------- re-solve after edits ----------------
 
+fn infer_note() {
+    cadcraft_geom::limits::hit("constraints.infer", || {
+        "CONSTRAINTINFER looked at 1,000 points of each placed object, 150 objects they touch and 200 candidate constraints; some constraints were not inferred (add them with the constraint commands)".to_string()
+    });
+}
+
 /// CONSTRAINTINFER: most objects one command may place for inference to run.
 // AGREED LIMIT (owner, 2026-11-28): infer placed 50, scan 50_000; auto objects 200, candidates 2000; solver rows 800, params 4000, spline points 500, rigid points 256, members 100_000, work 1_000_000; DOF null cols 600, rank work 4e8, eval work 2e9, objects 10_000; constraints 5000, conflict probes 48, iterations 200; expression length 1024, depth 64; contact samples 72 — parametric constraints solver bounds — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because a damaged or hostile file must not exhaust the memory or time of the engine. [E41]
 const MAX_INFER_PLACED: usize = 50;
@@ -1081,7 +1137,11 @@ fn infer_after(s: &mut Session, before: &Drawing) {
     let mut dirs: Vec<Vec2> = Vec::new();
     for h in &placed {
         let Some(e) = d.entity(*h) else { continue };
-        pts.extend(object_points(d, *h, &e.kind).into_iter().map(|(_, p)| p).filter(|p| p.is_finite()).take(1000));
+        let mine: Vec<Vec2> = object_points(d, *h, &e.kind).into_iter().map(|(_, p)| p).filter(|p| p.is_finite()).collect();
+        if mine.len() > 1000 {
+            infer_note();
+        }
+        pts.extend(mine.into_iter().take(1000));
         if let EntityKind::Line(l) = &e.kind {
             let v = (l.b.xy() - l.a.xy()).normalized();
             if v.x.abs() > 1e-9 && v.y.abs() > 1e-9 {
@@ -1104,6 +1164,8 @@ fn infer_after(s: &mut Session, before: &Drawing) {
         if pts.iter().any(|p| b.contains(*p)) {
             if others.len() < 150 {
                 others.push(e.handle);
+            } else {
+                infer_note();
             }
         } else if let EntityKind::Line(l) = &e.kind
             && dirs.iter().any(|v| v.cross((l.b.xy() - l.a.xy()).normalized()).abs() <= 1e-9)
@@ -1122,6 +1184,9 @@ fn infer_after(s: &mut Session, before: &Drawing) {
     }
     let mut nd = d.clone();
     let opts = cs::SolveOptions { keep: others, prefer_move: placed, ..Default::default() };
+    if cands.len() > 200 {
+        infer_note();
+    }
     let added = cands.into_iter().take(200).filter(|c| cs::add(&mut nd, c.clone(), &opts).is_ok()).count();
     if added > 0
         && let Ok(st) = s.state_mut()

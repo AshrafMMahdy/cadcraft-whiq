@@ -84,6 +84,11 @@ pub struct PictureRule {
     pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
+// AGREED LIMIT (owner, 2026-11-28): 500 objects drawn in a drag preview (MOVE, COPY, STRETCH, grips…) — the command itself acts on every
+// object selected — why: item 26 rule 8 (the desktop app) (classified in item 76) — arbitrary by agreement (the preview is redrawn at
+// every pointer move).
+pub const DRAG_PREVIEW: usize = 500;
+
 /// The editor session: open drawings, settings, the running command and the command log.
 pub struct Session {
     pub docs: Vec<DocState>,
@@ -109,6 +114,10 @@ pub struct Session {
     /// it resumes when that command ends. One level, as in AutoCAD.
     pub suspended: Option<Running>,
     pub log: Vec<String>,
+    /// Lines ever written to the history ([`Self::log_mark`]): the history drops its oldest lines, this count does not.
+    log_total: u64,
+    /// The output being gathered for the callers of [`Self::captured`], innermost last.
+    captures: Vec<Vec<String>>,
     pub last_command: Option<String>,
     /// LASTPOINT.
     pub last_point: Vec2,
@@ -193,6 +202,8 @@ impl Session {
             in_script: false,
             suspended: None,
             log: Vec::new(),
+            log_total: 0,
+            captures: Vec::new(),
             last_command: None,
             last_point: Vec2::ZERO,
             last_segment: None,
@@ -266,10 +277,52 @@ impl Session {
     pub fn echo(&mut self, msg: impl Into<String>) {
         let m = msg.into();
         log::debug!("{m}");
+        for c in &mut self.captures {
+            c.push(m.clone());
+        }
         self.log.push(m);
+        self.log_total += 1;
+        // AGREED LIMIT (owner, 2026-11-28): 5,000 lines of command-line history kept (the oldest 1,000 dropped at once) — the history the
+        // command line and Copy History show; a command's own output is gathered whole by `captured` — why: item 26 rule 8 (the desktop
+        // app) (classified in item 76) — arbitrary by agreement (a history).
         if self.log.len() > 5000 {
             self.log.drain(..1000);
         }
+    }
+
+    /// Run `f` and gather every line it writes to the history, however many (item 76 fault: the output of a command line was read by
+    /// an index into the history, which drops its oldest lines at 5,000 without moving the index — output came back missing or empty).
+    pub fn captured<R>(&mut self, f: impl FnOnce(&mut Session) -> R) -> (R, Vec<String>) {
+        self.capture_start();
+        // (a panic inside still ends the gathering, so a stale one never collects every later line — item 76 review)
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
+        let out = self.capture_end();
+        match r {
+            Ok(r) => (r, out),
+            Err(p) => std::panic::resume_unwind(p),
+        }
+    }
+
+    /// Start gathering every line written to the history ([`Self::captured`] for a closure); [`Self::capture_end`] gives them.
+    pub fn capture_start(&mut self) {
+        self.captures.push(Vec::new());
+    }
+
+    /// The lines written since the matching [`Self::capture_start`], however many.
+    pub fn capture_end(&mut self) -> Vec<String> {
+        self.captures.pop().unwrap_or_default()
+    }
+
+    /// A mark in the history ([`Self::log_since`]).
+    pub fn log_mark(&self) -> u64 {
+        self.log_total
+    }
+
+    /// The lines written since `mark` that the history still holds.
+    pub fn log_since(&self, mark: u64) -> &[String] {
+        let first = self.log_total.saturating_sub(self.log.len() as u64);
+        let skip = usize::try_from(mark.saturating_sub(first)).unwrap_or(usize::MAX).min(self.log.len());
+        self.log.get(skip..).unwrap_or_default()
     }
 
     /// Common properties for new objects (CLAYER, CECOLOR, CELTYPE, CELWEIGHT, CELTSCALE).

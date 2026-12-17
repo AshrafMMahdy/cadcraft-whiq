@@ -117,8 +117,8 @@ pub fn specs() -> Vec<CommandSpec> {
             .alias(&["t", "mt"])
             .params(
                 "{at, text, height?, width?, attach?: 1..9 | justify?: TL..BR, rotation?, style?, lineSpacing?, lineSpacingExact?, \
-                 list?: bullet|number|lower|upper, indent?, firstIndent?, rightIndent?, tabs?: [..], align?: left|center|right|justify|distributed, \
-                 columns?: {type: static|dynamic, count?, gutter?, height, heights?, reversed?}} (indents and tabs in text heights; width = one column)",
+                 list?: bullet|number|lower|upper, indent?, firstIndent?, rightIndent?, tabs?: [positions 0 or more], align?: left|center|right|justify|distributed, \
+                 columns?: {type: static|dynamic, count? (1 to 32767), gutter?, height, heights?, reversed?}} (indents and tabs in text heights; width = one column)",
             )
             .interactive(|_| Ok(Box::new(MTextM::default()))),
     ]

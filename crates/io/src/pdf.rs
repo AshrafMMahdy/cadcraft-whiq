@@ -208,7 +208,8 @@ fn offset(v: Option<&Value>) -> Option<[f64; 2]> {
 }
 
 fn valid_plot_offset(offset: [f64; 2]) -> bool {
-    offset.iter().all(|v| v.is_finite() && v.abs() <= paper::MAX_PLOT_OFFSET_MM)
+    // (item 76: any finite offset — a negative one shows part of a large drawing plotted at 1:1; it was held to an unmarked ±100,000 mm)
+    offset.iter().all(|v| v.is_finite())
 }
 
 /// Reject malformed offsets at the JSON plotting boundary, before a permissive option parser
@@ -230,14 +231,14 @@ pub(crate) fn validate_plot_offset_json(v: &Value) -> Result<()> {
     if let Some(m) = v.get("margins")
         && margins(Some(m)).is_none()
     {
-        return bad("`margins` must be [left, bottom, right, top] in mm, each from 0 to 1,000");
+        return bad("`margins` must be [left, bottom, right, top] in mm, each from 0 to 5,080 (the largest sheet)");
     }
     if (v.get("width").is_some() || v.get("height").is_some())
         && !["width", "height"].iter().all(|k| v.get(*k).and_then(Value::as_f64).is_some_and(|x| x.is_finite() && x > 0.0))
     {
         return bad("`width` and `height` give the paper size in mm together, each a number above 0");
     }
-    if v.get("plotStyleTable").and_then(Value::as_str).is_some_and(|s| s.chars().count() > 260) {
+    if v.get("plotStyleTable").and_then(Value::as_str).is_some_and(|s| s.chars().count() > cadcraft_doc::MAX_STYLE_TABLE_NAME) {
         return bad("`plotStyleTable` is a file name of at most 260 characters");
     }
     if let Some(r) = v.get("resolution")
@@ -248,20 +249,16 @@ pub(crate) fn validate_plot_offset_json(v: &Value) -> Result<()> {
     if let Some(raw) = v.get("offset")
         && offset(Some(raw)).is_none()
     {
-        return Err(IoError::Format(format!(
-            "plot offset must contain exactly two finite values from -{} to {} mm",
-            paper::MAX_PLOT_OFFSET_MM,
-            paper::MAX_PLOT_OFFSET_MM
-        )));
+        return Err(IoError::Format("plot offset must contain exactly two numbers of millimetres".into()));
     }
     Ok(())
 }
 
-/// `[l, b, r, t]` margins in mm (finite, 0–1000), else `None`.
+/// `[l, b, r, t]` margins in mm (finite, 0 to the largest sheet, [`MAX_SHEET_MM`]: item 76, it was an unmarked 1,000), else `None`.
 pub(crate) fn margins(v: Option<&Value>) -> Option<[f64; 4]> {
     let a: Vec<f64> = v?.as_array()?.iter().take(5).filter_map(Value::as_f64).collect();
     match a[..] {
-        [l, b, r, t] if a.iter().all(|x| x.is_finite() && (0.0..=1000.0).contains(x)) => Some([l, b, r, t]),
+        [l, b, r, t] if a.iter().all(|x| x.is_finite() && (0.0..=MAX_SHEET_MM).contains(x)) => Some([l, b, r, t]),
         _ => None,
     }
 }
@@ -594,7 +591,7 @@ pub fn pdf_items(d: &Drawing, items: &[(Space, PdfOptions)], o: &PdfOptions) -> 
 
 fn pdf_items_with_blocks(d: &Drawing, items: &[(Space, PdfOptions)], o: &PdfOptions) -> Result<Plot> {
     if items.iter().any(|(_, io)| io.offset.is_some_and(|offset| !valid_plot_offset(offset))) {
-        return Err(IoError::Format("plot offset must contain two finite values within ±100000 mm".into()));
+        return Err(IoError::Format("plot offset must contain exactly two numbers of millimetres".into()));
     }
     if items.is_empty() {
         return Err(IoError::Format("there are no sheets to plot".into()));
@@ -1200,7 +1197,7 @@ fn marks(s: &mut Surface<'_>, p: &SheetPage, groups: &Groups, fonts: &mut fonts:
         // A wipeout's mask always hides what is under it.
         let t = if prim.kind == Kind::Mask { 0 } else { prim.transparency.min(cadcraft_render::MAX_TRANSPARENCY) };
         let w = f64::from(prim.lw) * PT_PER_MM;
-        let w = if w.is_finite() && w > 0.0 { w.min(100.0) } else { 0.0 };
+        let w = if w.is_finite() && w > 0.0 { w } else { 0.0 }; // (item 76: no 100 pt cap — lineweights stop at 2.11 mm)
         let m = Mark { rgb, t, w };
         match prim.kind {
             Kind::Polyline | Kind::Infinite { .. } => polyline(s, &mut batch, p, prim, raw, m),

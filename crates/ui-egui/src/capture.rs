@@ -24,6 +24,7 @@ pub(crate) const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 /// images still own their reservation, so they count against this limit.
 pub(crate) const MAX_TOTAL_BYTES: usize = 64 * 1024 * 1024;
 
+// AGREED LIMIT (owner, 2026-11-28): a screenshot waits 120 ms and 3 settled passes, within 8 s (6 s for a rebuild) — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — arbitrary by agreement (timing only).
 const READY_DELAY: Duration = Duration::from_millis(120);
 /// Accepted settled passes (never discarded passes or hidden logic ticks).
 const SETTLE_PASSES: u32 = 3;

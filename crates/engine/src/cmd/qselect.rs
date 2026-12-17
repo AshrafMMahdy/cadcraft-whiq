@@ -114,8 +114,17 @@ fn property(d: &Drawing, e: &Entity, name: &str) -> Option<Value> {
 
 /// Glob match, case-insensitive: `*` any run, `?` one character, `#` one digit.
 pub fn wildcard(pat: &str, text: &str) -> bool {
-    let p: Vec<char> = pat.to_lowercase().chars().take(1024).collect();
-    let t: Vec<char> = text.to_lowercase().chars().take(4096).collect();
+    // AGREED LIMIT (owner, 2026-11-28): a wildcard pattern of at most 1,024 characters; a longer one matches nothing, said — why: item 26 rule 5,
+    // "Timers, memory, and safety - agreed" (classified in item 76) — necessary because the match's work grows with the pattern times the
+    // text. (item 76 fault: the text matched was cut to 4,096 characters, so a match past it was missed — the whole text is matched now.)
+    // (item 76 review: a longer pattern matches nothing, said — cut to its first 1,024 it matched more than asked, and PURGE purged
+    // what it did not name)
+    if pat.chars().nth(1024).is_some() {
+        cadcraft_geom::limits::hit("wildcard.pattern", || "a wildcard pattern longer than 1,024 characters matched nothing (send a shorter pattern)".to_string());
+        return false;
+    }
+    let p: Vec<char> = pat.to_lowercase().chars().collect();
+    let t: Vec<char> = text.to_lowercase().chars().collect();
     // Iterative matcher with single back-track point (linear-ish, no recursion).
     let (mut pi, mut ti) = (0usize, 0usize);
     let mut star: Option<(usize, usize)> = None;

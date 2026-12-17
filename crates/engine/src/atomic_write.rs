@@ -21,6 +21,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// How many fresh temporary names to try before giving up (each collision is another local race).
+// AGREED LIMIT (owner, 2026-11-28): 32 temporary names tried by a command's own write, then refused naming the number — why: item 26
+// rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — arbitrary by agreement (each name is new; a collision is a
+// race with another writer).
 const MAX_TRIES: u32 = 32;
 
 /// Write `bytes` to `path`, replacing it atomically and without ever following a pre-existing
@@ -82,7 +85,9 @@ fn create_temp(dir: &Path, permissions: Option<&Permissions>) -> io::Result<(Fil
             Err(e) => return Err(e),
         }
     }
-    Err(last_err.unwrap_or_else(|| io::Error::new(io::ErrorKind::AlreadyExists, "could not create a unique temporary file")))
+    // (item 76 review: the words name the number whatever the last error was)
+    let why = last_err.map(|e| format!(" (last: {e})")).unwrap_or_default();
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("could not create a unique temporary file: {MAX_TRIES} names tried{why}; nothing was written — retry")))
 }
 
 fn create_exclusive(path: &Path, permissions: Option<&Permissions>) -> io::Result<File> {
