@@ -63,7 +63,7 @@ pub fn definitions() -> Vec<Value> {
     let writes = json!({"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false});
     let boxes = json!({"type": ["string", "array"], "description": "A LIST of block names whose references are drawn as one outline box of their extents each instead of their contents (pictures and PDF; the picture limit in the instructions)"});
     vec![
-        json!({"name": "list_commands", "description": "The CADCraft commands execute and batch run, as {items, total, offset}: id, label, aliases and parameter docs; `query` is a substring of the id, label or an alias. 300 a page (limit sets another; offset, or the continue_from an answer gave, for the next).",
+        json!({"name": "list_commands", "description": "The CADCraft commands execute and batch run, as {items, total, offset}: id, label, aliases and parameter docs; `query` is a substring of the id, label or an alias. 300 a page (limit sets another; offset, or the continue_from an answer gave, for the next). With a query, the ids of the matches a page leaves out are in `not_shown`.",
             "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "A substring of the id, label or an alias"}, "offset": {"type": "integer", "minimum": 0, "description": "Skip this many commands"}, "limit": {"type": "integer", "minimum": 1, "description": "Commands a page (default 300)"}}}, "annotations": ro}),
         json!({"name": "execute", "description": "Run one CADCraft command by id with its params — every menu and command-line action of AutoCAD the engine has is a command (list_commands names them and says their params). E.g. {command: \"line\", params: {points: [[0,0],[10,0]]}}, circle {center, radius}, pline {points, closed}, text {at, text, height}, mtext, hatch, dimlinear, insert {name, at, attribs}, move / copy / rotate / scale / mirror {handles, …}, erase {handles}, textedit {handle, text}, properties.set {handles, layer, color, …}, layer.new / layer.set / layer.delete / layer.current {name, …}, rename {table: layer|block|…, from, to}, block {name, base, handles}, attedit {handle | handles | block, values: {TAG: value}}, blocks.delete {name} (its references too), purge, layout.set {name} (the space the next commands draw in), undo. Or {text}: one line typed at the command line (a command's prompts answered in turn; several lines run as a script). A command that fails leaves nothing of itself. Opening, creating, saving and closing a drawing are the tools open, new, save and close.",
             "inputSchema": {"type": "object", "properties": {"document": doc, "command": {"type": "string", "description": "The command's id (list_commands)"}, "params": {"type": "object", "description": "The command's parameters"},
@@ -362,7 +362,19 @@ impl Engine {
                 let from = usize_arg(a, "offset", usize_arg(a, "continue_from", 0));
                 // AGREED LIMIT (owner, 2026-11-28): 300 commands a page when no limit is given (the description says it; 0 is refused, it
                 // answered none and the same continue_from for ever) — why: item 26 rule 4, "Defaults - agreed" — arbitrary by agreement.
-                Ok(Reply::json(Value::Object(read::page("items", all, from, usize_arg(a, "limit", 300)))))
+                let limit = usize_arg(a, "limit", 300);
+                // WHIQ (ledger point 122, owner 2026-12-23): a query's matches the page leaves out are named by id, so no command
+                // sits behind a page
+                let not_shown: Vec<Value> = if f.as_deref().is_some_and(|f| !f.is_empty()) {
+                    all.iter().enumerate().filter(|(i, _)| *i < from || *i - from >= limit).map(|(_, c)| c["id"].clone()).collect()
+                } else {
+                    Vec::new()
+                };
+                let mut out = read::page("items", all, from, limit);
+                if !not_shown.is_empty() {
+                    out.insert("not_shown".into(), Value::Array(not_shown));
+                }
+                Ok(Reply::json(Value::Object(out)))
             }
             other => Err(ToolError::new(code::NOT_FOUND, format!("unknown tool `{other}`"), "call tools/list")),
         }
@@ -3722,6 +3734,11 @@ mod tests {
         assert!(v["items"].as_array().unwrap().len() == 2 && v["total"].as_u64().unwrap() > 2 && v["offset"] == 1, "{v}");
         let all = e.call("list_commands", &json!({"query": "dim"}), &c).unwrap().value;
         assert_eq!(v["items"][0], all["items"][1], "offset skips");
+        // WHIQ (ledger point 122): the matches the page leaves out are named by id, in order; all shown, none named
+        let every: Vec<Value> = all["items"].as_array().unwrap().iter().map(|c| c["id"].clone()).collect();
+        assert_eq!(v["not_shown"].as_array().unwrap(), &[&every[..1], &every[3..]].concat(), "{v}");
+        assert!(all.get("not_shown").is_none(), "{all}");
+        assert!(e.call("list_commands", &json!({"limit": 2}), &c).unwrap().value.get("not_shown").is_none(), "no query: none named");
         // (the runtime refuses an argument the schema does not list: `filter` is not in it)
         let def = definitions().into_iter().find(|d| d["name"] == "list_commands").unwrap();
         let props = def["inputSchema"]["properties"].as_object().unwrap();
