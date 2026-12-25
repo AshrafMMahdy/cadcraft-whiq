@@ -387,8 +387,7 @@ fn edit_and_delete_in_batches_all_or_nothing() {
     let h = m.call("inspect", json!({"section": "find", "query": "OFFICE 101A", "match": "exact"}));
     assert_eq!(h["hits"][0]["layer"], "A-WALL");
     let before = m.call("inspect", json!({}))["entities"].clone();
-    let e =
-        m.error("batch", json!({"commands": [{"command": "line", "params": {"points": [[0, 0], [1, 1]]}}, {"command": "no-such-command"}]}));
+    let e = m.error("batch", json!({"commands": [{"command": "line", "params": {"points": [[0, 0], [1, 1]]}}, {"command": "no-such-command"}]}));
     assert_eq!(e["rolled_back"], true);
     assert_eq!(e["failed_at"], 1);
     assert_eq!(m.call("inspect", json!({}))["entities"], before, "a batch that failed changed nothing");
@@ -462,7 +461,8 @@ fn a_call_that_fails_part_way_keeps_nothing_of_itself() {
 fn save_as_dwg_and_dxf_versions_and_open_them_back() {
     let mut m = Mcp::start("save", &[]);
     build_sheet(&mut m);
-    let office = m.call("inspect", json!({"section": "find", "query": "OFFICE 101", "match": "exact"}))["hits"][0]["handle"].as_str().unwrap().to_string();
+    let office =
+        m.call("inspect", json!({"section": "find", "query": "OFFICE 101", "match": "exact"}))["hits"][0]["handle"].as_str().unwrap().to_string();
     let r = m.call("batch", json!({"commands": [{"command": "textedit", "params": {"handle": office, "text": "OFFICE 101A"}}, {"command": "attedit", "params": {"block": "TB-A3", "values": {"SCALE": "1:50"}}}]}));
     assert_eq!(r["failed"], 0, "{r}");
     // SAVE as DWG and DXF, open them back, read the same texts.
@@ -551,7 +551,13 @@ fn preview_and_export() {
     // DWG → DXF / PDF / SVG of a file opened from disk, in one call each (`source`).
     copy(m.dir.join("out/plan.dwg"), m.dir.join("in/from.dwg"));
     for (out, magic) in [("from.dxf", &b"  0"[..]), ("from.pdf", &b"%PDF"[..]), ("from.svg", &b"<svg"[..])] {
-        let space = if out.ends_with("pdf") { Some("all") } else if out.ends_with("svg") { Some("model") } else { None };
+        let space = if out.ends_with("pdf") {
+            Some("all")
+        } else if out.ends_with("svg") {
+            Some("model")
+        } else {
+            None
+        };
         m.call("save", json!({"source": "from.dwg", "path": out, "space": space}));
         let b = std::fs::read(m.dir.join("out").join(out)).unwrap();
         assert!(
@@ -581,10 +587,7 @@ fn roots_errors_old_copies_and_handles() {
     assert!(e["open_documents"].is_array());
     let e = m.error("batch", json!({"commands": [{"command": "saveas", "params": {"path": "/tmp/x.dxf"}}]}));
     assert_eq!(e["code"], "unsupported");
-    let e = m.error(
-        "batch",
-        json!({"commands": [{"command": "wblock", "params": {"path": m.dir.join("x.dwg").to_string_lossy(), "handles": []}}]}),
-    );
+    let e = m.error("batch", json!({"commands": [{"command": "wblock", "params": {"path": m.dir.join("x.dwg").to_string_lossy(), "handles": []}}]}));
     assert_eq!(e["code"], "outside_root");
     // Not a drawing.
     std::fs::write(m.dir.join("in/junk.dwg"), b"AC1032 this is not a drawing at all").unwrap();
@@ -936,7 +939,9 @@ fn item26_the_answer_rule_and_wrong_input_refused() {
     let mut m = Mcp::start("item26", &[]);
     build_sheet(&mut m);
     // 3,000 texts of 200 characters: read page by page, each answer within the rule, every text once.
-    let ops: Vec<Value> = (0..3000).map(|i| json!({"command": "text", "params": {"at": [i * 10, 20_000], "text": format!("T{i:04} {}", "x".repeat(194)), "height": 2}})).collect();
+    let ops: Vec<Value> = (0..3000)
+        .map(|i| json!({"command": "text", "params": {"at": [i * 10, 20_000], "text": format!("T{i:04} {}", "x".repeat(194)), "height": 2}}))
+        .collect();
     let r = m.call("batch", json!({"commands": ops}));
     assert!(r.to_string().encode_utf16().count() <= 131_072, "the edit's answer is within the rule");
     let mut seen = std::collections::BTreeSet::new();
@@ -946,7 +951,9 @@ fn item26_the_answer_rule_and_wrong_input_refused() {
         let sc = &raw["structuredContent"];
         assert!(sc.to_string().encode_utf16().count() <= 131_072, "a page is within the rule");
         for t in sc["texts"].as_array().unwrap() {
-            if let Some(k) = t["text"].as_str().filter(|x| x.len() > 5 && x.starts_with('T') && x[1..5].chars().all(|c| c.is_ascii_digit())).map(|x| &x[1..5]) {
+            if let Some(k) =
+                t["text"].as_str().filter(|x| x.len() > 5 && x.starts_with('T') && x[1..5].chars().all(|c| c.is_ascii_digit())).map(|x| &x[1..5])
+            {
                 assert!(seen.insert(k.to_string()), "text {k} came twice");
             }
         }
@@ -965,7 +972,11 @@ fn item26_the_answer_rule_and_wrong_input_refused() {
     assert!(raw["structuredContent"]["markdown"].as_str().is_some_and(|m| m.contains("T0000")), "the markdown is of the page kept");
     let raw = m.call_raw("inspect", json!({"section": "text", "layer": "Q".repeat(200_000), "space": "Z".repeat(200_000)}));
     // (the blind review's 15: the structured answer and the text block are each held to the rule)
-    assert!(raw["structuredContent"].to_string().encode_utf16().count() <= 131_072, "an error is within the rule: {}", raw["structuredContent"].to_string().len());
+    assert!(
+        raw["structuredContent"].to_string().encode_utf16().count() <= 131_072,
+        "an error is within the rule: {}",
+        raw["structuredContent"].to_string().len()
+    );
     assert!(raw["content"][0]["text"].as_str().unwrap_or("").encode_utf16().count() <= 131_072, "an error's text block is within the rule");
     // Wrong input: a number as text, an enum value that is not one, a limit of 0, max_bytes (no argument any more) — refused in words.
     let refused = |m: &mut Mcp, args: Value, words: &str| {
@@ -984,6 +995,10 @@ fn item26_the_answer_rule_and_wrong_input_refused() {
         let has = t["inputSchema"]["properties"].get("continue_from").is_some();
         assert!(!has || reads || ["job_status", "server_status"].contains(&t["name"].as_str().unwrap()), "{} takes continue_from", t["name"]);
         assert!(t["inputSchema"]["properties"].get("max_bytes").is_none(), "{} takes max_bytes", t["name"]);
+        // (point 144) opening is reading, and open takes no continue_from: called again it opens the file again
+        if t["name"] == "open" {
+            assert!(reads && !has && t["annotations"]["destructiveHint"] == false, "{t}");
+        }
     }
     // `dimension` is no command (it never makes a linear one without a word: item 26, C50); binary DWG is refused; an unknown
     // version is refused.
@@ -1038,7 +1053,10 @@ fn item26_review_paging_refusals_bounds_and_defaults() {
     assert_eq!(r["failed_commands"][0]["index"], 1, "{r}");
     // (8) names as listed (item 64, rule A): a misspelt argument or another name for a tool is refused with the closest names.
     let e = m.error("batch", json!({"comands": []}));
-    assert!(e["reason"].as_str().unwrap().contains("`comands` is not an argument") && e["next_step"].as_str().unwrap().contains("send it as commands"), "{e}");
+    assert!(
+        e["reason"].as_str().unwrap().contains("`comands` is not an argument") && e["next_step"].as_str().unwrap().contains("send it as commands"),
+        "{e}"
+    );
     let e = m.error("status", json!({}));
     assert_eq!(e["code"], "not_found", "{e}");
     assert!(e["closest"].to_string().contains("server_status"), "{e}");
@@ -1058,7 +1076,9 @@ fn item26_review_paging_refusals_bounds_and_defaults() {
     let r = m.call("save", json!({"path": "a.svg"}));
     assert_eq!(r["saved"][0]["width_default_used"], 1600, "{r}");
     // (rule 5) block references nested deeper than 16: the answers that leave them out say so.
-    let mut h = m.call("batch", json!({"commands": [{"command": "line", "params": {"points": [[0, 0], [10, 0]]}}]}))["results"][0]["result"]["handles"].clone();
+    let mut h =
+        m.call("batch", json!({"commands": [{"command": "line", "params": {"points": [[0, 0], [10, 0]]}}]}))["results"][0]["result"]["handles"]
+            .clone();
     for i in 0..18 {
         let r = m.call("batch", json!({"commands": [{"command": "block", "params": {"name": format!("N{i}"), "base": [0, 0], "handles": h}}, {"command": "insert", "params": {"name": format!("N{i}"), "at": [0, 0]}}]}));
         let ins = &r["results"][1]["result"];
@@ -1072,4 +1092,3 @@ fn item26_review_paging_refusals_bounds_and_defaults() {
     let r = m.call("inspect", json!({"section": "layers"}));
     assert!(!r["warnings"].to_string().contains("nested more than 16"), "{r}");
 }
-

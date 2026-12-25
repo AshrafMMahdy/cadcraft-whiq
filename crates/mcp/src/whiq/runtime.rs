@@ -72,6 +72,9 @@ impl Default for Config {
 }
 
 const CONTROL_TOOLS: &[&str] = &["server_status", "job_status", "cancel"];
+/// Readers whose answer is not paged by size (no continue_from): the control tools, and open (a reader since point 144, but called
+/// again it opens the file again).
+const UNPAGED: &[&str] = &["server_status", "job_status", "cancel", "open"];
 
 /// The contract's tools beside the domain ones.
 fn control_definitions() -> Vec<Value> {
@@ -93,7 +96,7 @@ pub fn all_definitions() -> Vec<Value> {
     let mut v = control_definitions();
     v.extend(definitions());
     for d in &mut v {
-        let reads = d["annotations"]["readOnlyHint"].as_bool() == Some(true) && !CONTROL_TOOLS.contains(&d["name"].as_str().unwrap_or(""));
+        let reads = d["annotations"]["readOnlyHint"].as_bool() == Some(true) && !UNPAGED.contains(&d["name"].as_str().unwrap_or(""));
         if let Some(props) = d.pointer_mut("/inputSchema/properties").and_then(Value::as_object_mut) {
             props.entry("caller").or_insert(json!({"type": "string", "description": "Who is asking (stamped on saves)"}));
             props.entry("async").or_insert(json!({"type": "boolean", "description": "Run as a job at once (job_status for the result)"}));
@@ -109,7 +112,7 @@ pub fn all_definitions() -> Vec<Value> {
 
 /// Whether `tool` only reads (its answer pages by size; anything else's answer is listed and cut, never paged).
 fn reads(tool: &str) -> bool {
-    !CONTROL_TOOLS.contains(&tool) && definitions().iter().any(|d| d["name"] == tool && d["annotations"]["readOnlyHint"].as_bool() == Some(true))
+    !UNPAGED.contains(&tool) && definitions().iter().any(|d| d["name"] == tool && d["annotations"]["readOnlyHint"].as_bool() == Some(true))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -660,8 +663,8 @@ impl Shared {
         let now = Instant::now();
         let counted = p.total > 0 && (p.done as f64) > note.1;
         // AGREED LIMIT (owner, 2026-11-28): 1 s — a progress notification beats at least this often while the count does not move — why:
-    // item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — arbitrary by agreement.
-    let beat = note.2.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1));
+        // item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — arbitrary by agreement.
+        let beat = note.2.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1));
         if !counted && !beat {
             return None;
         }
