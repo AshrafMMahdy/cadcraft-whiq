@@ -68,11 +68,11 @@ pub fn definitions() -> Vec<Value> {
         json!({"name": "execute", "description": "Run one CADCraft command by id with its params — every menu and command-line action of AutoCAD the engine has is a command (list_commands names them and says their params). E.g. {command: \"line\", params: {points: [[0,0],[10,0]]}}, circle {center, radius}, pline {points, closed}, text {at, text, height}, mtext, hatch, dimlinear, insert {name, at, attribs}, move / copy / rotate / scale / mirror {handles, …}, erase {handles}, textedit {handle, text}, properties.set {handles, layer, color, …}, layer.new / layer.set / layer.delete / layer.current {name, …}, rename {table: layer|block|…, from, to}, block {name, base, handles}, attedit {handle | handles | block, values: {TAG: value}}, blocks.delete {name} (its references too), purge, layout.set {name} (the space the next commands draw in), undo. Or {text}: one line typed at the command line (a command's prompts answered in turn; several lines run as a script). A command that fails leaves nothing of itself. Opening, creating, saving and closing a drawing are the tools open, new, save and close.",
             "inputSchema": {"type": "object", "properties": {"document": doc, "command": {"type": "string", "description": "The command's id (list_commands)"}, "params": {"type": "object", "description": "The command's parameters"},
                 "text": {"type": "string", "description": "A command line instead of command and params"}}},
-            "annotations": rw, "_meta": {"whiq/files": {"read": [], "opens": false, "commands": file_reading_commands()}}}),
+            "annotations": rw, "_meta": {"whiq/files": {"read": [], "opens": false, "commands": file_reading_commands()}, "whiq/reads_when": {"command": READ_COMMANDS, "text": [null]}}}),
         json!({"name": "batch", "description": "Run many commands in one call, in order: commands = [{command, params} or {text}, …], each as execute takes it. All or nothing: when one fails, nothing of the call is kept and the answer names it (failed_at); keepGoing: true keeps the ones that worked and reports each failure (a failed one is never kept in part). A stop (cancel) undoes the whole call. Returns each result.",
             "inputSchema": {"type": "object", "properties": {"document": doc, "commands": {"type": "array", "items": {"type": "object"}, "description": "The commands, in order: {command, params} or {text}"},
                 "keepGoing": {"type": "boolean", "description": "Keep the commands that worked when one fails (default false: all or nothing)"}}, "required": ["commands"]},
-            "annotations": rw, "_meta": {"whiq/files": {"read": [], "opens": false, "commands": file_reading_commands()}}}),
+            "annotations": rw, "_meta": {"whiq/files": {"read": [], "opens": false, "commands": file_reading_commands()}, "whiq/reads_when": {"commands[].command": READ_COMMANDS, "commands[].text": [null]}}}),
         json!({"name": "new", "description": "Start a new empty drawing (imperial, or metric: true) and make it active. Answers its `document` handle.",
             "inputSchema": {"type": "object", "properties": {"metric": {"type": "boolean"}}}, "annotations": rw, "_meta": {"whiq/files": {"read": [], "opens": true}}}),
         json!({"name": "open", "description": "Open a DWG (R13 to 2018+, i.e. AC1012–AC1032) or DXF (R12 to 2018, ASCII or binary) drawing and make it active. Answers its `document` handle and a short summary; inspect gives the details. A big file opens as a job (job_status). The drawing is also checked for what a save in its own format would drop (`would_drop`: said only when something would; `save_check` when the check could not be made).",
@@ -88,7 +88,10 @@ pub fn definitions() -> Vec<Value> {
                 "width": {"type": "integer", "minimum": 16, "maximum": 8192, "description": "svg / png pixels (default 1600 for svg, 2400 for png)"}, "height": {"type": "integer", "minimum": 16, "maximum": 8192}, "overwrite": {"type": "boolean"}}},
             "annotations": writes, "_meta": {"whiq/files": {"read": ["source"], "opens": true}}}),
         json!({"name": "close", "description": "Close a drawing (by `document`, default the active one) to free its memory. Unsaved changes are refused unless discard: true.",
-            "inputSchema": {"type": "object", "properties": {"document": doc, "discard": {"type": "boolean"}}}, "annotations": writes}),
+            "inputSchema": {"type": "object", "properties": {"document": doc, "discard": {"type": "boolean"}}}, "annotations": writes,
+            // (point 162) a close without `discard` loses nothing (a drawing with unsaved changes is refused), as closing one in
+            // AutoCAD that was only read; `discard: true` drops the unsaved changes
+            "_meta": {"whiq/writes_when": ["discard"]}}),
         json!({"name": "inspect", "description": "Read a drawing for an agent. section: summary (default: units, version, extents, layouts, layer/block counts, entity counts, title blocks, scale hints, text samples), takeoff (quantities in drawing units, per layer and totals: open lengths, closed perimeters and areas by type — HATCH listed but out of each total —, block reference counts by name, circle/text/dimension counts; model space by default; blocks read into by default; window: inside only unless crossing: true), text (every TEXT/MTEXT/attribute/multileader/table cell with layer, space, position, height; texts inside blocks too), dimensions (shown text and measured value, kind, layer, position), title_block (attributed block references ranked as title blocks, with every attribute and the block's fixed texts; plus texts on each layout sheet), entities (handles, types, layers, bounds; geometry: true adds the full geometry), layers, blocks, layouts (paper, viewports with scale), xrefs, find (text found as a CAD viewer's Find: `query` in TEXT/MTEXT/multileader/table text, attribute values and tags, dimension texts, block reference names, block, layer and layout names — `kinds` narrows them, match: exact; each hit names the entity handle, kind, layer, space and position, and the block it is inside). Lists are windowed: limit (default 500) and continue_from; filters: space, layer, window, contains, type. format: json (default) or markdown (a table in the text block; the structured result stays JSON). Pass path instead of document to open and read in one call.",
             "inputSchema": {"type": "object", "properties": {
                 "document": doc, "path": {"type": "string", "description": "Open this file first (if not open already)"},
@@ -1372,6 +1375,22 @@ const REFUSED: &[&str] =
 /// platform stages each such file where this server may read it — item 29.9, blind review: `xattach {path}` was never staged).
 /// Taken from each command's parameter docs, under its id and its aliases; a command that writes files, or does what the tools
 /// do, is not one.
+/// (point 162) The commands that only read: they change neither the drawing nor a file — the queries (inquiry, lists, inspections,
+/// measurements, variables) and the selection, as AutoCAD's own inquiry commands are. Not the view moves (zoom, pan, view
+/// changes: the view is the drawing's, saved with it), FIND (it replaces), COUNT (it can highlight and insert a table) or TIME. A
+/// command line (`text`) is never one of these: it can run anything. The platform lets a planning chat and its read-only advisor run
+/// them (`whiq/reads_when`).
+pub const READ_COMMANDS: &[&str] = &[
+    // queries
+    "view.get", "qselect.info", "blocks.list", "blocks.dynamic", "blocks.reference", "blocks.reference.grips", "groups.list",
+    "layerstate.list", "layout.list", "style.list", "dimstyle.list", "layer", "dist", "id", "list", "area", "status",
+    "drawing.inspect", "entities", "shapes", "usage", "loops", "texts", "countlist", "massprop", "getvar", "sysvars", "measuregeom",
+    "radius.measure", "angle.measure", "volume.measure", "cal", "constraints.inspect", "constraints.dof", "document.bytes",
+    "properties",
+    // the selection
+    "select", "selectall", "ai_deselect", "qselect", "selectsimilar", "copyclip",
+];
+
 fn file_reading_commands() -> Value {
     const KEYS: &[&str] = &["path", "file", "filename", "patternFile"];
     // A parameter named in the docs before the answer (`→`): not a type word (`file?: path`), a quoted value (`"path"`) or a
@@ -1795,6 +1814,65 @@ mod tests {
 
     fn state(e: &Engine) -> &cadcraft_engine::DocState {
         e.docs.list[0].session.state().unwrap()
+    }
+
+    /// (point 162) The calls that only read are declared for the platform (its Plan mode and read-only advisor): a close without
+    /// `discard`, an execute of a query or of the selection — and each declared command, run as an agent runs it on a saved drawing
+    /// with a line, a circle, a closed polyline, text and a layer, leaves the drawing as saved (the same drawing, nothing unsaved).
+    #[test]
+    fn the_calls_that_only_read_are_declared_and_change_nothing() {
+        let defs = definitions();
+        let def = |n: &str| defs.iter().find(|t| t["name"] == n).cloned().unwrap();
+        let rc = json!(READ_COMMANDS);
+        assert_eq!(def("execute")["_meta"]["whiq/reads_when"], json!({"command": rc, "text": [null]}));
+        assert_eq!(def("batch")["_meta"]["whiq/reads_when"], json!({"commands[].command": rc, "commands[].text": [null]}));
+        assert_eq!(def("close")["_meta"]["whiq/writes_when"], json!(["discard"]));
+        assert!(def("save").get("_meta").and_then(|m| m.get("whiq/reads_when")).is_none());
+        assert!(def("execute")["_meta"].get("whiq/writes_when").is_none());
+        let dir = std::env::temp_dir().join(format!("cc-reads-162-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let c = ctx(Some(dir.clone()), true);
+        let mut e = Engine::default();
+        e.call("new", &json!({"metric": true}), &c).unwrap();
+        let ex = |e: &mut Engine, cmd: &str, p: Value| e.call("execute", &json!({"command": cmd, "params": p}), &c).map(|r| r.value);
+        let line = ex(&mut e, "line", json!({"points": [[0, 0], [100, 0]]})).unwrap();
+        let handle = line["result"]["handles"][0].as_str().unwrap_or_else(|| panic!("{line}")).to_string();
+        ex(&mut e, "circle", json!({"center": [50, 50], "radius": 10})).unwrap();
+        ex(&mut e, "pline", json!({"points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true})).unwrap();
+        ex(&mut e, "text", json!({"at": [0, 20], "text": "Alpha", "height": 2.5})).unwrap();
+        ex(&mut e, "layer.new", json!({"name": "Walls"})).unwrap();
+        // as saved (this test build writes no drawing file): what a save leaves
+        let st = e.docs.list[0].session.state_mut().unwrap();
+        st.saved = st.drawing().clone();
+        assert!(!e.docs.list[0].dirty());
+        let before = e.docs.list[0].session.state().unwrap().drawing().clone();
+        let params = |cmd: &str| -> Value {
+            match cmd {
+                "dist" => json!({"p1": [0, 0], "p2": [3, 4]}),
+                "id" => json!({"at": [1, 1]}),
+                "area" => json!({"points": [[0, 0], [10, 0], [10, 10]]}),
+                "getvar" => json!({"name": "LTSCALE"}),
+                "measuregeom" => json!({"mode": "distance", "p1": [0, 0], "p2": [3, 4]}),
+                "angle.measure" => json!({"vertex": [0, 0], "p1": [1, 0], "p2": [0, 1]}),
+                "volume.measure" => json!({"points": [[0, 0], [10, 0], [10, 10]], "height": 2}),
+                "cal" => json!({"expr": "(3+4)*2"}),
+                "list" | "properties" | "massprop" | "constraints.dof" => json!({"handles": [handle]}),
+                "radius.measure" => json!({"handle": handle}),
+                "select" => json!({"handles": [handle]}),
+                "qselect" => json!({"type": "Line"}),
+                _ => json!({}),
+            }
+        };
+        let mut failed = Vec::new();
+        for cmd in READ_COMMANDS {
+            if let Err(err) = ex(&mut e, cmd, params(cmd)) {
+                failed.push(format!("{cmd}: {}", err.reason));
+            }
+            let st = e.docs.list[0].session.state().unwrap();
+            assert!(Arc::ptr_eq(st.drawing(), &before) && !st.is_dirty(), "{cmd} changed the drawing");
+        }
+        assert!(failed.len() * 10 <= READ_COMMANDS.len() * 2, "{failed:#?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn labels(e: &Engine) -> Vec<String> {
